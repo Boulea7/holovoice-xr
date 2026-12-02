@@ -1,0 +1,141 @@
+name: HoloVoice XR CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  engine:
+    name: Go Daemon & Python Local ASR
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache-dependency-path: engine/go.sum
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Go vet and race tests
+        working-directory: engine
+        run: |
+          go vet ./...
+          go test -race -count=1 -v ./...
+      - name: Cross-compile holovoice-daemon
+        working-directory: engine
+        run: |
+          mkdir -p /tmp/holovoice-ci
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o /tmp/holovoice-ci/holovoice-daemon-darwin-arm64 ./cmd/holovoice-daemon
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o /tmp/holovoice-ci/holovoice-daemon-linux-arm64 ./cmd/holovoice-daemon
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o /tmp/holovoice-ci/holovoice-daemon-linux-amd64 ./cmd/holovoice-daemon
+      - name: Python local_asr compile and unit tests
+        working-directory: engine/local_asr
+        run: |
+          python3 -B -m py_compile diarizer.py worker.py tests/test_worker.py
+          python3 -B -m unittest discover -s tests -v
+
+  web:
+    name: WebSpatial React 2.0 Client
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install, typecheck, test, and build
+        working-directory: web
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build
+
+  android:
+    name: PICO OS 6 Spatial Compose APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-root-directory: android
+      - name: Run unit tests, lintDebug, and assemble APKs
+        working-directory: android
+        run: |
+          chmod +x ./gradlew
+          ./gradlew testDebugUnitTest lintDebug assembleDebug assembleRelease --no-daemon
+      - name: Verify 16KB ELF alignment & PXRC-R1001 3D icon opacity
+        run: |
+          ZIPALIGN="$(find "$ANDROID_HOME/build-tools" -name zipalign | sort -V | tail -n 1)"
+          "$ZIPALIGN" -c -P 16 4 android/app/build/outputs/apk/debug/app-debug.apk
+          "$ZIPALIGN" -c -P 16 4 android/app/build/outputs/apk/release/app-release-unsigned.apk
+          python3 - <<'PY'
+          import struct, zlib
+          for path in [
+              "android/app/src/main/res/drawable/icon_3d_layer_0.png",
+              "android/app/src/main/res/mipmap-xxxhdpi/ic_spatial_launcher.png",
+          ]:
+              data = open(path, "rb").read()
+              assert data[:8] == b"\x89PNG\r\n\x1a\n"
+              pos, ihdr, idat = 8, None, bytearray()
+              while pos < len(data):
+                  length = struct.unpack(">I", data[pos:pos+4])[0]
+                  ctype = data[pos+4:pos+8]
+                  chunk = data[pos+8:pos+8+length]
+                  pos += 12 + length
+                  if ctype == b"IHDR":
+                      ihdr = struct.unpack(">IIBBBBB", chunk)
+                  elif ctype == b"IDAT":
+                      idat.extend(chunk)
+              w, h, bit_depth, color_type, _, _, _ = ihdr
+              assert (w, h, bit_depth, color_type) == (1024, 1024, 8, 6), (path, ihdr)
+              raw = zlib.decompress(bytes(idat))
+              stride = 1 + w * 4
+              # Verify alpha=255 inside inscribed circle (center 512,512 radius 500)
+              cx, cy, r2 = 511.5, 511.5, 500.0 ** 2
+              prev = bytearray(w * 4)
+              for y in range(h):
+                  f = raw[y * stride]
+                  row = bytearray(raw[y * stride + 1 : (y + 1) * stride])
+                  if f == 1:
+                      for i in range(4, w * 4): row[i] = (row[i] + row[i - 4]) & 0xFF
+                  elif f == 2:
+                      for i in range(w * 4): row[i] = (row[i] + prev[i]) & 0xFF
+                  elif f == 3:
+                      for i in range(w * 4):
+                          a = row[i - 4] if i >= 4 else 0
+                          row[i] = (row[i] + ((a + prev[i]) >> 1)) & 0xFF
+                  elif f == 4:
+                      for i in range(w * 4):
+                          a = row[i - 4] if i >= 4 else 0
+                          b = prev[i]
+                          c = prev[i - 4] if i >= 4 else 0
+                          p = a + b - c
+                          pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                          pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                          row[i] = (row[i] + pr) & 0xFF
+                  prev = row
+                  dy2 = (y - cy) ** 2
+                  if dy2 < r2:
+                      for x in range(w):
+                          if (x - cx) ** 2 + dy2 <= r2:
+                              assert row[x * 4 + 3] == 255, f"{path} non-opaque pixel at ({x},{y})"
+              print(f"PXRC-R1001 opaque inscribed circle OK: {path}")
+          PY
+
+  audit:
+    name: Zero-Leak Security Audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run zero-leak audit
+        run: make audit

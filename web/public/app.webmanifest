@@ -1,0 +1,20 @@
+{
+  "name": "HoloVoice XR — Spatial Captions",
+  "short_name": "HoloVoice XR",
+  "description": "Spatial per-speaker live subtitles, Galgame MR narrative captions, and Feishu-calm meeting transcripts for PICO Space Pro.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "transparent",
+  "theme_color": "#0b101b",
+  "baseplate_visibility": "hidden",
+  "xr_main_scene": {
+    "type": "window",
+    "baseplate_visibility": "hidden",
+    "default_size": {
+      "width": 1280,
+      "height": 760
+    },
+    "world_scaling": "dynamic",
+    "world_alignment": "gravityAligned"
+  }
+}

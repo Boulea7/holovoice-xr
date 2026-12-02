@@ -1,0 +1,389 @@
+package dev.holovoice.xr.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import com.pico.spatial.ui.design.Button
+import com.pico.spatial.ui.design.ButtonDefaults
+import com.pico.spatial.ui.design.Icon
+import com.pico.spatial.ui.design.PicoTheme
+import com.pico.spatial.ui.design.Text
+import com.pico.spatial.ui.design.TextField
+import dev.holovoice.xr.R
+import dev.holovoice.xr.export.TranscriptFormatter
+import dev.holovoice.xr.model.ExportFormat
+import dev.holovoice.xr.state.HoloVoiceUiState
+
+/**
+ * Mode 3 — Feishu Calm Live-Captions & Transcript Drawer Mode:
+ * - Ultra-clean minimal live-caption bar (single calm line + speaker color dot + bilingual line)
+ * - Collapsible searchable speaker-grouped meeting transcript drawer (ZERO autoFocus!)
+ * - 1-tap speaker filtering, Self-only filter, inline speaker rename, and SRT/WebVTT/Markdown export
+ */
+@Composable
+fun FeishuCalmTranscriptView(
+    state: HoloVoiceUiState,
+    onToggleDrawer: () -> Unit,
+    onUpdateSearch: (String) -> Unit,
+    onSelectSpeakerFilter: (String?) -> Unit,
+    onToggleSelfOnly: () -> Unit,
+    onOpenRename: (String) -> Unit,
+    onUpdateRenameDraft: (String) -> Unit,
+    onCommitRename: () -> Unit,
+    onCancelRename: () -> Unit,
+    onExport: (ExportFormat) -> Unit,
+    onCloseExportPreview: () -> Unit,
+) {
+    val liveCaption = state.headlineCaption
+    val liveSpeaker = state.speakers.firstOrNull { it.id == liveCaption?.speakerId }
+    val liveColor = HoloVoiceTokens.parseSpeakerColor(liveSpeaker?.colorHex ?: "#38BDF8")
+
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin),
+    ) {
+        // Ultra-clean minimal live-caption bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(HoloVoiceTokens.InnerCorner))
+                .background(HoloVoiceTokens.GlassSurfaceElevated)
+                .border(1.dp, HoloVoiceTokens.GlassBorder, RoundedCornerShape(HoloVoiceTokens.InnerCorner))
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(14.dp)
+                    .clip(CircleShape)
+                    .background(liveColor),
+            )
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = liveCaption?.let { "${it.speakerName}: ${it.text}" }
+                        ?: "Calm Live Captions ready — waiting for active speech…",
+                    style = if (liveCaption?.isFinal == false) HoloVoiceTokens.CaptionPartial else HoloVoiceTokens.CaptionFinal,
+                    color = HoloVoiceTokens.TextPrimary,
+                    maxLines = 2,
+                )
+                if (state.providerConfig.bilingualEnabled && !liveCaption?.translation.isNullOrBlank()) {
+                    Text(
+                        text = liveCaption?.translation.orEmpty(),
+                        style = HoloVoiceTokens.TranslationBody,
+                        color = HoloVoiceTokens.TextSecondary,
+                        maxLines = 1,
+                    )
+                }
+            }
+
+            Button(
+                onClick = onToggleDrawer,
+                modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
+                size = ButtonDefaults.Regular,
+            ) {
+                Text(
+                    text = stringResource(
+                        if (state.transcriptDrawerOpen) R.string.feishu_drawer_close
+                        else R.string.feishu_drawer_open,
+                    ),
+                    style = HoloVoiceTokens.MetadataLabel,
+                    maxLines = 1,
+                )
+            }
+        }
+
+        if (state.transcriptDrawerOpen) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(HoloVoiceTokens.OuterCorner))
+                    .background(HoloVoiceTokens.GlassSurface)
+                    .border(1.dp, HoloVoiceTokens.GlassBorder, RoundedCornerShape(HoloVoiceTokens.OuterCorner))
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin),
+            ) {
+                // Search (explicit-tap only, ZERO autoFocus) + Export controls
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin),
+                ) {
+                    TextField(
+                        value = state.searchQuery,
+                        onValueChange = onUpdateSearch,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = HoloVoiceTokens.HitMin),
+                        placeholder = {
+                            Text(
+                                text = stringResource(R.string.feishu_search_placeholder),
+                                style = HoloVoiceTokens.TranslationBody,
+                            )
+                        },
+                        singleLine = true,
+                    )
+
+                    Button(
+                        onClick = { onExport(ExportFormat.SRT) },
+                        modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
+                        size = ButtonDefaults.Regular,
+                        leadingIcon = {
+                            SpatialGlyph(iconRes = R.drawable.ic_hv_export, glyphSize = HoloVoiceTokens.GlyphSmall)
+                        },
+                    ) {
+                        Text(
+                            text = stringResource(R.string.feishu_export_srt),
+                            style = HoloVoiceTokens.MetadataLabel,
+                            maxLines = 1,
+                        )
+                    }
+
+                    Button(
+                        onClick = { onExport(ExportFormat.VTT) },
+                        modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
+                        size = ButtonDefaults.Regular,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.feishu_export_vtt),
+                            style = HoloVoiceTokens.MetadataLabel,
+                            maxLines = 1,
+                        )
+                    }
+
+                    Button(
+                        onClick = { onExport(ExportFormat.MARKDOWN) },
+                        modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
+                        size = ButtonDefaults.Regular,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.feishu_export_md),
+                            style = HoloVoiceTokens.MetadataLabel,
+                            maxLines = 1,
+                        )
+                    }
+                }
+
+                // Speaker filter strip (>= 60dp targets, >= 16dp gaps)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FilterChipButton(
+                        label = stringResource(R.string.feishu_filter_all),
+                        selected = state.selectedSpeakerFilterId == null && !state.selfOnlyFilter,
+                        onClick = { onSelectSpeakerFilter(null) },
+                    )
+                    FilterChipButton(
+                        label = stringResource(R.string.feishu_filter_self),
+                        selected = state.selfOnlyFilter,
+                        onClick = onToggleSelfOnly,
+                    )
+                    state.speakers.filter { !it.isSelf }.take(4).forEach { sp ->
+                        FilterChipButton(
+                            label = sp.name,
+                            selected = state.selectedSpeakerFilterId == sp.id,
+                            onClick = { onSelectSpeakerFilter(sp.id) },
+                        )
+                    }
+                }
+
+                // Optional inline Speaker Rename bar (CE-011 open -> edit -> save/cancel)
+                if (state.renameSpeakerId != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(HoloVoiceTokens.ChipCorner))
+                            .background(HoloVoiceTokens.GlassSurfaceElevated)
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin),
+                    ) {
+                        TextField(
+                            value = state.renameDraft,
+                            onValueChange = onUpdateRenameDraft,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = HoloVoiceTokens.HitMin),
+                            singleLine = true,
+                        )
+                        Button(
+                            onClick = onCommitRename,
+                            modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
+                            size = ButtonDefaults.Regular,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = PicoTheme.colorScheme.fillPrimary,
+                                contentColor = PicoTheme.colorScheme.labelPrimaryLight,
+                            ),
+                        ) {
+                            Text(text = "Save Name", style = HoloVoiceTokens.NameplateLabel, maxLines = 1)
+                        }
+                        Button(
+                            onClick = onCancelRename,
+                            modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
+                            size = ButtonDefaults.Regular,
+                        ) {
+                            Text(text = stringResource(R.string.provider_cancel), style = HoloVoiceTokens.MetadataLabel, maxLines = 1)
+                        }
+                    }
+                }
+
+                // Export Preview Sheet OR Speaker-Grouped Transcript Feed
+                if (state.exportPreviewFormat != null && state.exportPreviewContent != null) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(HoloVoiceTokens.InnerCorner))
+                            .background(HoloVoiceTokens.GlassSurfaceElevated)
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "${state.exportPreviewFormat.label} Export Preview",
+                                style = HoloVoiceTokens.NameplateLabel,
+                                color = HoloVoiceTokens.SelfSky,
+                            )
+                            Spacer(modifier = Modifier.weight(1f))
+                            Button(
+                                onClick = onCloseExportPreview,
+                                modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
+                                size = ButtonDefaults.Regular,
+                            ) {
+                                Text(text = stringResource(R.string.provider_cancel), style = HoloVoiceTokens.MetadataLabel)
+                            }
+                        }
+                        LazyColumn(modifier = Modifier.weight(1f)) {
+                            item {
+                                Text(
+                                    text = state.exportPreviewContent,
+                                    style = HoloVoiceTokens.MetadataLabel,
+                                    color = HoloVoiceTokens.TextSecondary,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    val itemsToShow = state.filteredTranscript
+                    LazyColumn(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin),
+                    ) {
+                        items(itemsToShow.asReversed(), key = { it.id }) { seg ->
+                            val sp = state.speakers.firstOrNull { it.id == seg.speakerId }
+                            val spColor = HoloVoiceTokens.parseSpeakerColor(sp?.colorHex ?: "#A78BFA")
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(HoloVoiceTokens.ChipCorner))
+                                    .background(HoloVoiceTokens.GlassSurfaceSubtle)
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(12.dp)
+                                            .clip(CircleShape)
+                                            .background(spColor),
+                                    )
+                                    Text(
+                                        text = seg.speakerName,
+                                        style = HoloVoiceTokens.NameplateLabel,
+                                        color = spColor,
+                                    )
+                                    Text(
+                                        text = TranscriptFormatter.formatShortClock(seg.startMs),
+                                        style = HoloVoiceTokens.MetadataLabel,
+                                        color = HoloVoiceTokens.TextMetadata,
+                                    )
+                                    Spacer(modifier = Modifier.weight(1f))
+                                    Button(
+                                        onClick = { onOpenRename(seg.speakerId) },
+                                        modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
+                                        size = ButtonDefaults.Small,
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.feishu_rename),
+                                            style = HoloVoiceTokens.MetadataLabel,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = seg.text,
+                                    style = HoloVoiceTokens.CaptionFinal,
+                                    color = HoloVoiceTokens.TextPrimary,
+                                )
+                                if (state.providerConfig.bilingualEnabled && !seg.translation.isNullOrBlank()) {
+                                    Text(
+                                        text = seg.translation,
+                                        style = HoloVoiceTokens.TranslationBody,
+                                        color = HoloVoiceTokens.TextSecondary,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FilterChipButton(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Button(
+        onClick = onClick,
+        modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
+        size = ButtonDefaults.Regular,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = if (selected) HoloVoiceTokens.SelfSkyContainer else HoloVoiceTokens.GlassSurfaceSubtle,
+            contentColor = if (selected) HoloVoiceTokens.SelfSky else HoloVoiceTokens.TextSecondary,
+        ),
+    ) {
+        Text(
+            text = label,
+            style = HoloVoiceTokens.MetadataLabel,
+            maxLines = 1,
+        )
+    }
+}

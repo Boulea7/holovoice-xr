@@ -1,0 +1,55 @@
+# PICO Vibe Lab / PICO Store publishing configuration for HoloVoice XR on PICO Space Pro.
+# Validate and publish with `pico-release-cli` (or `pico-cli tool exec pico-release`).
+
+app:
+  name: HoloVoice XR
+  slogan: Spatial per-speaker live subtitles, Galgame MR captions, and speaker diarization for PICO Space Pro.
+  description: >-
+    HoloVoice XR transforms real-world conversations and bilingual meetings into calm, spatially anchored
+    Cloud Crystal subtitles on PICO OS 6. Float live captions directly beneath each active speaker in 3D space,
+    switch into a theatrical Galgame visual-novel dialogue HUD with quick-reply memory, or open a Feishu-inspired
+    searchable speaker-grouped meeting transcript with one-tap SRT, WebVTT, and Markdown export.
+
+    Core capabilities:
+    - Spatial Per-Speaker MR Mode with WorldAnchor gaze-pinning, yaw-only billboard follow, off-FOV edge chevrons, and Self vs Interlocutor distinction
+    - Galgame / Visual Novel MR Mode with translucent Cloud Crystal bottom-arc dialogue frame, speaker crests, quick-reply choices, and scene backlog
+    - Feishu Calm Live-Captions & Transcript Drawer Mode with speaker filtering, rename, search, and SRT/VTT/Markdown export
+    - 3-second Register My Voice onboarding, AudioRecord PCM16 streaming, and built-in zero-backend Demo Simulator
+    - Pluggable OpenAI Realtime GA, Volcengine Doubao Real-Time SAUC v3, and local sherpa-onnx (16KB-aligned) backends
+  tags:
+    - vibelab_server_vibe_app_tag_productivity
+    - vibelab_server_vibe_app_tag_accessibility
+  category: application
+  icon: app/src/main/res/mipmap-xxxhdpi/ic_spatial_launcher.png
+  # Supply 2560x1440 runtime screenshots under assets/ before `pico-release-cli add`
+  landscape: assets/landscape-2560x1440.png
+  detail_images:
+    - assets/detail-1-spatial-mr.png
+    - assets/detail-2-galgame-mode.png
+    - assets/detail-3-feishu-transcript.png
+    - assets/detail-4-voiceprint-provider.png
+  videos: []
+
+version:
+  name: V0.1.0
+  notes: >-
+    Initial release of HoloVoice XR built natively with PICO Spatial Compose 6.3.4:
+    - Spatial Per-Speaker MR Mode with WorldAnchor gaze-pin, Camera2 face-box hook, EMA smoothing, and >=32deg off-FOV edge arrows
+    - Galgame / Visual Novel MR Mode with glowing speaker crests, streaming dialogue flow, quick-reply memory, and scene backlog
+    - Feishu Calm Live-Captions & searchable speaker-grouped Transcript Drawer with SRT/VTT/Markdown export
+    - 3-second Register My Voice voiceprint onboarding, AudioRecord PCM16 streamer, and offline Demo Simulator
+    - PXRC-Package-R1001 3-layer Display P3 3D icon + 16KB ELF alignment compliance (arm64-v8a)
+
+build:
+  repo_url: https://github.com/Boulea7/holovoice-xr
+  repo_visibility: public
+  tech_stack: android_spatial
+  ai_tool: Antigravity
+  ai_model: gemini-pro
+  features:
+    - hand_tracking
+    - eye_tracking
+    - mixed_reality
+    - controller_support
+    - microphone
+  teammates: []

@@ -1,0 +1,111 @@
+/*
+ * HoloVoice XR — Cloud Crystal Spatial Design Tokens
+ * Calibrated for PICO Space Pro (PICO OS 6 / WebSpatial React 2.0 / 40 PPD)
+ * - Zero solid opaque #fff/#000 slabs (CE-001)
+ * - >=60px hit targets, >=16px spatial gaps, >=24px destructive separation
+ * - >=17px Medium+ calm body typography, >=14px metadata, concentric radii
+ */
+:root {
+  color-scheme: dark;
+  --xr-background-material: transparent;
+
+  /* Ergonomic spatial geometry */
+  --sp-hit-min: 60px;
+  --sp-gap-min: 16px;
+  --sp-gap-lg: 24px;
+  --sp-destructive-gap: 28px;
+
+  /* Concentric corner radii */
+  --sp-radius-outer: 28px;
+  --sp-radius-inner: 18px;
+  --sp-radius-chip: 14px;
+  --sp-radius-pill: 999px;
+
+  /* Cloud Crystal single-layer translucent glass surfaces */
+  --sp-glass-bg: rgba(18, 25, 40, 0.56);
+  --sp-glass-bg-elevated: rgba(24, 34, 54, 0.68);
+  --sp-glass-bg-subtle: rgba(255, 255, 255, 0.065);
+  --sp-glass-bg-hover: rgba(255, 255, 255, 0.11);
+  --sp-glass-border: rgba(215, 232, 255, 0.16);
+  --sp-glass-border-strong: rgba(215, 232, 255, 0.28);
+  --sp-glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  --sp-glass-shadow: 0 22px 54px rgba(4, 8, 18, 0.42), 0 4px 16px rgba(4, 8, 18, 0.24);
+  --sp-glass-blur: blur(28px) saturate(150%);
+
+  /* High-contrast calm typography on glass */
+  --sp-text-primary: rgba(244, 248, 255, 0.96);
+  --sp-text-secondary: rgba(203, 217, 240, 0.82);
+  --sp-text-muted: rgba(164, 184, 214, 0.72);
+
+  /* Semantic accents */
+  --sp-accent: #56c2ff;
+  --sp-accent-fill: rgba(56, 189, 248, 0.24);
+  --sp-accent-solid: #2b8fd6;
+  --sp-success: #34d399;
+  --sp-warn: #fbbf24;
+  --sp-danger: #f87171;
+
+  /* Speaker canonical palette */
+  --sp-spk-me: #38bdf8;
+  --sp-spk-alice: #a78bfa;
+  --sp-spk-kenji: #34d399;
+  --sp-spk-mina: #f472b6;
+
+  /* Typography */
+  --sp-font-sans:
+    'SF Pro Display', 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC',
+    'Hiragino Sans', 'Segoe UI', Roboto, sans-serif;
+  --sp-font-body-size: 18px;
+  --sp-font-meta-size: 14px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  font-family: var(--sp-font-sans);
+  font-size: var(--sp-font-body-size);
+  font-weight: 500;
+  line-height: 1.48;
+  color: var(--sp-text-primary);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  background: transparent;
+  --xr-background-material: transparent;
+}
+
+/* 2D Desktop / Emulator MR passthrough ambient room fallback */
+body {
+  background:
+    radial-gradient(circle at 22% 18%, rgba(88, 128, 255, 0.2), transparent 44%),
+    radial-gradient(circle at 78% 22%, rgba(236, 108, 182, 0.14), transparent 42%),
+    radial-gradient(circle at 52% 86%, rgba(45, 212, 191, 0.13), transparent 48%),
+    linear-gradient(180deg, rgba(10, 15, 26, 0.96) 0%, rgba(13, 19, 34, 0.95) 54%, rgba(9, 14, 24, 0.98) 100%);
+}
+
+/* When running inside true WebSpatial OS passthrough, keep outer canvas completely transparent */
+html.is-spatial body {
+  background: transparent;
+}
+
+button,
+input,
+select {
+  font-family: inherit;
+  color: inherit;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--sp-accent);
+  outline-offset: 3px;
+}

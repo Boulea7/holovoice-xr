@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">HoloVoice XR</string>
+
+    <!-- Primary Vertical Rail Modes (<=3 views) -->
+    <string name="mode_spatial_mr">Spatial MR</string>
+    <string name="mode_galgame_vn">Galgame</string>
+    <string name="mode_feishu_calm">Transcript</string>
+
+    <!-- Bottom Pill Controls -->
+    <string name="action_mic_live">Mic Live</string>
+    <string name="action_mic_muted">Mic Muted</string>
+    <string name="action_bilingual_on">Bilingual On</string>
+    <string name="action_bilingual_off">Bilingual Off</string>
+    <string name="action_register_voice">My Voice</string>
+    <string name="action_providers">Providers</string>
+    <string name="action_popout_transcript">Pop Out</string>
+    <string name="action_full_stage">MR Stage</string>
+
+    <!-- Spatial MR Mode -->
+    <string name="spatial_mr_title">Spatial Per-Speaker Captions</string>
+    <string name="spatial_pin_gaze">Pin Gaze</string>
+    <string name="spatial_pinned">Pinned</string>
+    <string name="spatial_face_assist_on">Face Assist On</string>
+    <string name="spatial_face_assist_off">Face Assist Off</string>
+    <string name="spatial_self_dock_label">You · Docked</string>
+    <string name="spatial_off_fov_left">Speaking Left</string>
+    <string name="spatial_off_fov_right">Speaking Right</string>
+    <string name="spatial_pan_left">Look Left</string>
+    <string name="spatial_pan_center">Center</string>
+    <string name="spatial_pan_right">Look Right</string>
+
+    <!-- Galgame Visual Novel Mode -->
+    <string name="galgame_title">Visual Novel MR HUD</string>
+    <string name="galgame_backlog">Backlog</string>
+    <string name="galgame_hide_backlog">Hide Log</string>
+    <string name="galgame_quick_replies">Quick-Reply Memory</string>
+
+    <!-- Feishu Calm Mode -->
+    <string name="feishu_title">Calm Live Captions</string>
+    <string name="feishu_drawer_open">Open Transcript</string>
+    <string name="feishu_drawer_close">Collapse Drawer</string>
+    <string name="feishu_search_placeholder">Tap to search transcript…</string>
+    <string name="feishu_filter_all">All</string>
+    <string name="feishu_filter_self">Self</string>
+    <string name="feishu_rename">Rename</string>
+    <string name="feishu_export_srt">Export SRT</string>
+    <string name="feishu_export_vtt">Export VTT</string>
+    <string name="feishu_export_md">Export MD</string>
+
+    <!-- Onboarding & Provider Modals -->
+    <string name="voiceprint_title">Register My Voice</string>
+    <string name="voiceprint_subtitle">Speak naturally for 3 seconds so HoloVoice separates your voice from people around you.</string>
+    <string name="voiceprint_prompt">\"HoloVoice, anchor live captions cleanly beneath each speaker.\"</string>
+    <string name="voiceprint_start">Start 3s Enrollment</string>
+    <string name="voiceprint_recording">Listening… %1$d ms</string>
+    <string name="voiceprint_done">Voiceprint Enrolled</string>
+    <string name="voiceprint_reset">Clear Voiceprint</string>
+
+    <string name="provider_title">ASR Provider &amp; Audio</string>
+    <string name="provider_daemon_url">Daemon URL (Zero-Key Env Pairing)</string>
+    <string name="provider_connect">Apply &amp; Connect</string>
+    <string name="provider_cancel">Close</string>
+    <string name="provider_stereo_split">Dual-TX USB Stereo L/R Split</string>
+</resources>

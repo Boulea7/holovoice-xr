@@ -1,0 +1,53 @@
+# OS / Editor
+.DS_Store
+*.swp
+*.swo
+.idea/
+.vscode/
+
+# Environment & local secrets
+.env
+.env.*
+!.env.example
+*.local
+
+# Build outputs & release staging
+dist/
+build/
+out/
+release-artifacts/
+holovoice-daemon
+holovoice-daemon-*
+
+# Captures & demo recordings (keep Android launcher PNG resources tracked!)
+captures/
+*.webm
+*.mp4
+
+# Go
+engine/holovoice-daemon
+engine/coverage.out
+
+# Python local_asr
+engine/local_asr/.venv/
+engine/local_asr/__pycache__/
+engine/local_asr/**/__pycache__/
+*.pyc
+.pytest_cache/
+
+# Web
+web/node_modules/
+web/dist/
+web/.vite/
+
+# Android (keeps app/src/main/res/**/*.png launcher & 3D icons tracked)
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/local.properties
+android/*.iml
+android/**/*.apk
+android/**/*.aab
+android/assets/
+android/.vibelab/
