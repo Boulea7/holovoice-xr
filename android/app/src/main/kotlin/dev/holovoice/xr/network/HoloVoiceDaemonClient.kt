@@ -244,6 +244,16 @@ class HoloVoiceDaemonClient(
     }
 
     companion object {
+        // Phone browsers can capture audio only in a secure context. Their own loopback
+        // address and the headset's raw WebSocket receiver cannot serve this page.
+        fun phoneBrowserPage(baseUrl: String): String? {
+            val uri = runCatching { java.net.URI(toHttpUrl(baseUrl, "/companion")) }.getOrNull() ?: return null
+            val host = uri.host?.trim('[', ']')?.lowercase() ?: return null
+            if (uri.scheme != "https" || uri.userInfo != null || host == "localhost" || host.endsWith(".localhost") ||
+                host.startsWith("127.") || host == "::1" || host == "0.0.0.0" || host == "::") return null
+            return uri.toString()
+        }
+
         fun toHttpUrl(baseUrl: String, path: String): String {
             val cleaned = baseUrl.trim().trimEnd('/')
             val httpBase = when {

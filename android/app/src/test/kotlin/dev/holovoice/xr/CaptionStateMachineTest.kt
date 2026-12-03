@@ -6,11 +6,13 @@ import dev.holovoice.xr.model.ComputeTier
 import dev.holovoice.xr.model.ConnectionStatus
 import dev.holovoice.xr.model.DisplayMode
 import dev.holovoice.xr.model.ExportFormat
+import dev.holovoice.xr.model.OnDeviceModelStatus
 import dev.holovoice.xr.model.NormalizedFaceBox
 import dev.holovoice.xr.model.ProviderKind
 import dev.holovoice.xr.model.SpatialAnchor3D
 import dev.holovoice.xr.model.TranslationBackend
 import dev.holovoice.xr.model.VoiceprintStage
+import dev.holovoice.xr.ui.micLevelFraction
 import dev.holovoice.xr.state.CaptionStateMachine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -22,6 +24,25 @@ import org.junit.Test
 class CaptionStateMachineTest {
 
     private val machine = CaptionStateMachine()
+
+    @Test
+    fun microphoneMeterShowsSilenceAndTracksMeasuredRms() {
+        assertEquals(0f, micLevelFraction(0f), 0f)
+        assertEquals(0f, micLevelFraction(Float.NaN), 0f)
+        assertTrue(micLevelFraction(0.1f) > micLevelFraction(0.01f))
+        assertEquals(1f, micLevelFraction(1f), 0f)
+    }
+
+    @Test
+    fun modelFilesAndPermissionDoNotMarkTheMicrophoneOrNativeEngineReady() {
+        val filesFound = machine.updateModelStatus(machine.initialState(), OnDeviceModelStatus(ready = true))
+        val granted = machine.updatePermissions(filesFound, micGranted = true, cameraGranted = false)
+        val settings = machine.applyProviderModal(machine.openProviderModal(granted))
+        assertFalse(settings.sessionRequested)
+        assertFalse(settings.micStreaming)
+        assertFalse(settings.providerReadiness.onDevice)
+        assertEquals(ConnectionStatus.IDLE, settings.connectionStatus)
+    }
 
     @Test
     fun initialStateContainsOnlySelfWithZeroDemoSpeakers() {

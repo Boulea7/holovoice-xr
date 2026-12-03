@@ -44,6 +44,8 @@ data class HoloVoiceUiState(
     val audioSourceMode: AudioSourceMode = AudioSourceMode.UNPROCESSED,
     val discoveredDaemons: List<DiscoveredDaemon> = emptyList(),
     val phoneCompanionConnected: Boolean = false,
+    val phoneAudioReceived: Boolean = false,
+    val optionsOpen: Boolean = false,
     val phoneCompanionEndpoint: String? = null,
     val phoneCompanionPairingUrl: String? = null,
     val translatorReachable: Boolean = false,
@@ -59,6 +61,8 @@ data class HoloVoiceUiState(
     val viewerPitchDeg: Float = 0f,
     val projections: Map<String, SpeakerProjection> = emptyMap(),
     val faceBoxAssistEnabled: Boolean = true,
+    val sessionRequested: Boolean = false,
+    val loadingModels: Boolean = false,
     val micStreaming: Boolean = false,
     val micRmsLevel: Float = 0f,
     // Galgame / Visual Novel MR state
@@ -148,6 +152,7 @@ class CaptionStateMachine(
     fun switchMode(state: HoloVoiceUiState, mode: DisplayMode): HoloVoiceUiState =
         state.copy(
             displayMode = mode,
+            optionsOpen = false,
             galgameBacklogOpen = if (mode == DisplayMode.GALGAME_VN) state.galgameBacklogOpen else false,
         )
 
@@ -184,7 +189,7 @@ class CaptionStateMachine(
         cameraGranted: Boolean,
     ): HoloVoiceUiState {
         val nextStatus = when {
-            !micGranted -> ConnectionStatus.PERMISSION_REQUIRED
+            !micGranted && state.activeComputeTier != ComputeTier.PHONE_COMPANION -> ConnectionStatus.PERMISSION_REQUIRED
             state.connectionStatus == ConnectionStatus.PERMISSION_REQUIRED -> ConnectionStatus.IDLE
             else -> state.connectionStatus
         }
@@ -198,7 +203,7 @@ class CaptionStateMachine(
     fun updateModelStatus(state: HoloVoiceUiState, status: OnDeviceModelStatus): HoloVoiceUiState =
         state.copy(
             modelStatus = status,
-            providerReadiness = state.providerReadiness.copy(onDevice = status.ready),
+            providerReadiness = state.providerReadiness.copy(onDevice = false),
         )
 
     fun updateDiscoveredDaemons(state: HoloVoiceUiState, daemons: List<DiscoveredDaemon>): HoloVoiceUiState =
@@ -833,7 +838,11 @@ class CaptionStateMachine(
             cloudAppKey = draft.draftCloudAppKey.trim(),
         )
         val nextStatus = when (draft.draftProvider) {
-            ProviderKind.ON_DEVICE_SHERPA -> if (state.modelStatus.ready) ConnectionStatus.ON_DEVICE_READY else ConnectionStatus.ON_DEVICE_MODELS_MISSING
+            ProviderKind.ON_DEVICE_SHERPA -> when {
+                state.providerReadiness.onDevice -> ConnectionStatus.ON_DEVICE_READY
+                !state.modelStatus.ready -> ConnectionStatus.ON_DEVICE_MODELS_MISSING
+                else -> ConnectionStatus.IDLE
+            }
             else -> ConnectionStatus.CONNECTING
         }
         return state.copy(
@@ -854,7 +863,7 @@ class CaptionStateMachine(
 
     fun recomputeProjections(state: HoloVoiceUiState): HoloVoiceUiState {
         val projected = state.speakers.associate { sp ->
-            sp.id to anchorEngine.projectSpeaker(sp, state.viewerYawDeg)
+            sp.id to anchorEngine.projectSpeaker(sp, state.viewerYawDeg, state.viewerPitchDeg)
         }
         return state.copy(projections = projected)
     }

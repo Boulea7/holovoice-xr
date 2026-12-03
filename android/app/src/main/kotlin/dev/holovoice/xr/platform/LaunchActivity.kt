@@ -32,7 +32,7 @@ class LaunchActivity : SpatialLaunchActivity() {
         activeActivityRef = WeakReference(this)
 
         registerBackInterception()
-        syncPermissionStateAndPromptOnFirstLaunch()
+        reportCurrentPermissions()
         SpatialAnchoringCoordinator.shared.start(this, HoloVoiceController.shared)
         handleIncomingIntent(intent)
     }
@@ -69,6 +69,9 @@ class LaunchActivity : SpatialLaunchActivity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQ_RUNTIME_PERMISSIONS) {
             reportCurrentPermissions()
+            if (permissions.contains(Manifest.permission.RECORD_AUDIO)) {
+                HoloVoiceController.shared.onMicrophonePermissionResult(isGranted(Manifest.permission.RECORD_AUDIO))
+            }
         }
     }
 
@@ -85,23 +88,6 @@ class LaunchActivity : SpatialLaunchActivity() {
                 OnBackInvokedDispatcher.PRIORITY_DEFAULT,
                 cb,
             )
-        }
-    }
-
-    private fun syncPermissionStateAndPromptOnFirstLaunch() {
-        reportCurrentPermissions()
-        val missing = buildList {
-            if (!isGranted(Manifest.permission.RECORD_AUDIO)) add(Manifest.permission.RECORD_AUDIO)
-            if (!isGranted(Manifest.permission.CAMERA)) add(Manifest.permission.CAMERA)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                !isGranted(Manifest.permission.POST_NOTIFICATIONS)
-            ) {
-                add(Manifest.permission.POST_NOTIFICATIONS)
-            }
-        }
-        if (missing.isNotEmpty() && !promptedThisProcess) {
-            promptedThisProcess = true
-            ActivityCompat.requestPermissions(this, missing.toTypedArray(), REQ_RUNTIME_PERMISSIONS)
         }
     }
 
@@ -146,8 +132,6 @@ class LaunchActivity : SpatialLaunchActivity() {
     companion object {
         private const val REQ_RUNTIME_PERMISSIONS = 9488
         @Volatile
-        private var promptedThisProcess = false
-        @Volatile
         private var activeActivityRef: WeakReference<LaunchActivity?> = WeakReference(null)
 
         fun requestMicrophonePermission(): Boolean =
@@ -162,6 +146,16 @@ class LaunchActivity : SpatialLaunchActivity() {
         private fun requestPermissions(permissions: Array<String>): Boolean {
             val activity = activeActivityRef.get() ?: return false
             if (activity.isFinishing || activity.isDestroyed) return false
+            val permission = permissions.singleOrNull()
+            val prompts = activity.getSharedPreferences("permission_prompts", MODE_PRIVATE)
+            if (permission != null && prompts.getBoolean(permission, false) &&
+                !activity.isGranted(permission) && !ActivityCompat.shouldShowRequestPermissionRationale(activity, permission)
+            ) {
+                activity.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.fromParts("package", activity.packageName, null)))
+                return true
+            }
+            if (permission != null) prompts.edit().putBoolean(permission, true).apply()
             ActivityCompat.requestPermissions(activity, permissions, REQ_RUNTIME_PERMISSIONS)
             return true
         }

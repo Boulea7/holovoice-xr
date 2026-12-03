@@ -23,6 +23,7 @@ import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Tier 3 Phone Companion Mic Receiver (standalone LAN RFC 6455 WebSocket server on Space Pro `:9490`).
@@ -70,7 +71,7 @@ class PhoneCompanionReceiver(
                 return@launch
             }
             serverSocket = server
-
+            val clients = ConcurrentHashMap.newKeySet<Socket>()
             try {
                 while (isActive && !server.isClosed) {
                     val client = try {
@@ -78,11 +79,18 @@ class PhoneCompanionReceiver(
                     } catch (_: Throwable) {
                         break
                     }
+                    clients.add(client)
                     launch(Dispatchers.IO) {
-                        handleClient(client, onClientConnected, onAudio, onClientDisconnected)
+                        try {
+                            handleClient(client, onClientConnected, onAudio, onClientDisconnected)
+                        } finally {
+                            clients.remove(client)
+                            runCatching { client.close() }
+                        }
                     }
                 }
             } finally {
+                clients.forEach { client -> runCatching { client.close() } }
                 runCatching { server.close() }
                 if (serverSocket === server) serverSocket = null
             }

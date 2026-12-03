@@ -196,7 +196,14 @@ class ClausePrefixTranslator(
                 val ok = runCatching {
                     val builder = Request.Builder().url(probeUrl).get()
                     if (req.apiKey.isNotEmpty()) builder.header("Authorization", "Bearer ${req.apiKey}")
-                    httpClient.newCall(builder.build()).execute().use { it.code in 200..499 }
+                    httpClient.newCall(builder.build()).execute().use { response ->
+                        if (!response.isSuccessful) return@use false
+                        val available = json.parseToJsonElement(response.body?.string().orEmpty()).jsonObject["data"] as? JsonArray
+                        available?.any { row ->
+                            val model = (row as? JsonObject)?.get("id") as? JsonPrimitive
+                            model?.contentOrNull == req.model
+                        } == true
+                    }
                 }.getOrDefault(false)
                 if (ok) {
                     true to RuntimeStrings.translatorLocalOnline(req.model, base)
@@ -205,7 +212,8 @@ class ClausePrefixTranslator(
                 }
             }
             TranslationBackend.OPENAI, TranslationBackend.DOUBAO, TranslationBackend.DEEPL -> {
-                true to RuntimeStrings.translatorCloudConfigured(req.backend, req.model)
+                // Configuration alone does not prove that the service can translate a caption.
+                false to RuntimeStrings.translatorCloudConfigured(req.backend, req.model)
             }
             TranslationBackend.AUTO, TranslationBackend.OFF -> false to RuntimeStrings.translatorDisabled()
         }
@@ -241,7 +249,7 @@ class ClausePrefixTranslator(
         targetLang: String,
         config: ProviderConfig,
     ): TranslationRequest? {
-        val apiKey = config.translationApiKey.trim().ifEmpty { config.cloudApiKey.trim() }
+        val apiKey = config.translationApiKey.trim()
         val customUrl = config.translationEndpoint.trim()
         val model = config.translationModel.trim()
 

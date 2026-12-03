@@ -6,6 +6,7 @@ import dev.holovoice.xr.model.ProviderConfig
 import dev.holovoice.xr.model.RuntimeStrings
 import dev.holovoice.xr.model.TranslationBackend
 import dev.holovoice.xr.models.OfflineModelRegistry
+import dev.holovoice.xr.network.HoloVoiceDaemonClient
 import dev.holovoice.xr.network.DirectCloudAsrClient
 import dev.holovoice.xr.network.PhoneCompanionReceiver
 import dev.holovoice.xr.translate.ClausePrefixTranslator
@@ -15,12 +16,49 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
 import java.util.Locale
 
 class OnDeviceAndTranslationTest {
+
+    @Test
+    fun translatorProbeRequiresSuccessfulResponseWithConfiguredModel() = runTest {
+        val cfg = ProviderConfig(translationBackend = TranslationBackend.LOCAL_LLM, translationModel = "speech-mt")
+        suspend fun probe(status: Int, body: String): Boolean {
+            val http = OkHttpClient.Builder().addInterceptor { chain ->
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                    .code(status).message("fixture").body(body.toResponseBody()).build()
+            }.build()
+            return ClausePrefixTranslator(http).probeTranslator(cfg).first
+        }
+        assertFalse(probe(401, """{"error":"unauthorized"}"""))
+        assertFalse(probe(404, """{"data":[{"id":"speech-mt"}]}"""))
+        assertFalse(probe(200, """{"data":[{"id":"other"}]}"""))
+        assertTrue(probe(200, """{"data":[{"id":"speech-mt"}]}"""))
+    }
+
+    @Test
+    fun configuredCloudKeyDoesNotProveTranslationOrAuthorizeAnUnrelatedService() = runTest {
+        val translator = ClausePrefixTranslator()
+        val speechOnly = ProviderConfig(cloudApiKey = "unit-test", translationBackend = TranslationBackend.OPENAI)
+        assertNull(translator.buildRequest("hello", "en", "zh", speechOnly))
+        val paired = speechOnly.copy(translationApiKey = "unit-test")
+        assertFalse(translator.probeTranslator(paired).first)
+    }
+
+    @Test
+    fun phonePairingRequiresASecurePageReachableByThePhone() {
+        assertNull(HoloVoiceDaemonClient.phoneBrowserPage("http://192.0.2.1:9488"))
+        assertNull(HoloVoiceDaemonClient.phoneBrowserPage("https://127.0.0.1:9488"))
+        assertNull(HoloVoiceDaemonClient.phoneBrowserPage("https://[::1]:9488"))
+        assertEquals("https://companion.example/companion", HoloVoiceDaemonClient.phoneBrowserPage("https://companion.example"))
+    }
 
     @Test
     fun offlineModelRegistryDetectsMissingAndCompleteModelPacks() {

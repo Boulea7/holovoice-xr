@@ -54,6 +54,10 @@ object RuntimeStrings {
         if (isChinese()) "无法初始化麦克风（已尝试 $preferredWire / 环境麦 / 标准麦）"
         else "Failed to initialize AudioRecord with $preferredWire/camcorder/mic"
 
+    fun systemMicMuted(): String =
+        if (isChinese()) "系统已将麦克风静音，请检查麦克风隐私开关及正在使用麦克风的应用。"
+        else "The system muted this microphone. Check microphone access and other recording apps."
+
     fun micStartFailed(): String =
         if (isChinese()) "麦克风未能进入录音状态，请检查是否被其他应用占用"
         else "AudioRecord failed to enter recording state"
