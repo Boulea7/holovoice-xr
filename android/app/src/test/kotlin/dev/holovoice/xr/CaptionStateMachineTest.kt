@@ -220,7 +220,7 @@ class CaptionStateMachineTest {
         // Export preview generation
         state = machine.generateExportPreview(state, ExportFormat.SRT)
         assertEquals(ExportFormat.SRT, state.exportPreviewFormat)
-        assertTrue(state.exportPreviewContent!!.contains("[张三] Check the 16KB ELF alignment."))
+        assertTrue(state.exportPreviewContent!!.contains("张三: Check the 16KB ELF alignment."))
     }
 
     @Test

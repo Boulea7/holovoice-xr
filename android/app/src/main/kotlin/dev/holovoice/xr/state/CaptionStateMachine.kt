@@ -2,6 +2,7 @@ package dev.holovoice.xr.state
 
 import dev.holovoice.xr.diarize.SpeakerClusteringEngine
 import dev.holovoice.xr.export.TranscriptFormatter
+import dev.holovoice.xr.export.ExportSaveState
 import dev.holovoice.xr.model.AudioSourceMode
 import dev.holovoice.xr.model.CaptionSegment
 import dev.holovoice.xr.model.ComputeTier
@@ -76,6 +77,7 @@ data class HoloVoiceUiState(
     val renameDraft: String = "",
     val exportPreviewFormat: ExportFormat? = null,
     val exportPreviewContent: String? = null,
+    val exportSaveState: ExportSaveState = ExportSaveState.READY,
     // Modals (full open -> act -> feedback -> close lifecycle)
     val voiceprintModal: VoiceprintOnboardingState = VoiceprintOnboardingState(),
     val providerModal: ProviderModalState = ProviderModalState(),
@@ -663,11 +665,12 @@ class CaptionStateMachine(
         return state.copy(
             exportPreviewFormat = format,
             exportPreviewContent = content,
+            exportSaveState = ExportSaveState.READY,
         )
     }
 
     fun closeExportPreview(state: HoloVoiceUiState): HoloVoiceUiState =
-        state.copy(exportPreviewFormat = null, exportPreviewContent = null)
+        state.copy(exportPreviewFormat = null, exportPreviewContent = null, exportSaveState = ExportSaveState.READY)
 
     // ---- Real >=2.5s VAD-Gated CAM++ Voiceprint Enrollment Modal ----
 

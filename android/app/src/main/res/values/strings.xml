@@ -176,4 +176,12 @@
     <string name="caption_direction_front">In front of you</string>
     <string name="caption_speaker_options">Speaker options</string>
     <string name="caption_input_level">Microphone level</string>
+    <string name="export_choosing">Choose where to save the transcript.</string>
+    <string name="export_writing">Saving…</string>
+    <string name="export_cancelled">Save cancelled. Your preview is ready to try again.</string>
+    <string name="export_failed">The file could not be saved. Your preview is still here.</string>
+    <string name="export_saved">Saved to the location you selected.</string>
+    <string name="export_another">Save another copy</string>
+    <string name="export_choose_file">Choose save location</string>
+    <string name="export_snapshot_gone">This export preview expired. Open the transcript and export again.</string>
 </resources>

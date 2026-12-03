@@ -39,25 +39,25 @@ class TranscriptFormatterTest {
     @Test
     fun formatsSrtChronologicallyWithCommaMillisAndBilingualLines() {
         val srt = TranscriptFormatter.format(sampleSegments, ExportFormat.SRT, includeTranslation = true)
-        assertTrue(srt.startsWith("1\n00:00:01,500 --> 00:00:04,125\n[Speaker 1] Spatial captions are locked.\n空间字幕已锁定。"))
-        assertTrue(srt.contains("2\n00:01:05,250 --> 00:01:08,500\n[Me] Let's test the bilingual export.\n我们来测试双语导出。"))
+        assertTrue(srt.startsWith("1\n00:00:00,000 --> 00:00:02,625\nSpeaker 1: Spatial captions are locked.\n空间字幕已锁定。"))
+        assertTrue(srt.contains("2\n00:01:03,750 --> 00:01:07,000\nMe: Let's test the bilingual export.\n我们来测试双语导出。"))
     }
 
     @Test
     fun formatsWebVttWithHeaderDotMillisAndVoiceTags() {
         val vtt = TranscriptFormatter.format(sampleSegments, ExportFormat.VTT, includeTranslation = false)
         assertTrue(vtt.startsWith("WEBVTT\n\n"))
-        assertTrue(vtt.contains("00:00:01.500 --> 00:00:04.125\n<v Speaker 1>Spatial captions are locked."))
+        assertTrue(vtt.contains("00:00:00.000 --> 00:00:02.625\n<v Speaker 1>Spatial captions are locked."))
         assertTrue(!vtt.contains("空间字幕已锁定"))
     }
 
     @Test
-    fun formatsMarkdownGroupedBySpeakerWithParticipantsMetadata() {
+    fun formatsMarkdownWithRelativeTimeAndSpeakerMetadata() {
         val md = TranscriptFormatter.format(sampleSegments, ExportFormat.MARKDOWN, includeTranslation = true)
         assertTrue(md.contains("# HoloVoice XR Session"))
-        assertTrue(md.contains("- **Participants:** Speaker 1, Me"))
-        assertTrue(md.contains("### Speaker 1 · `00:01`"))
-        assertTrue(md.contains("### Me _(Self)_ · `01:05`"))
+        assertTrue(md.contains("- **[00:00] Speaker 1**"))
+        assertTrue(md.contains("`[zh]`: Spatial captions are locked."))
+        assertTrue(md.contains("- **[01:03] Me (Self)**"))
         assertTrue(md.contains("  > 我们来测试双语导出。"))
     }
 

@@ -176,4 +176,12 @@
     <string name="caption_direction_front">前方</string>
     <string name="caption_speaker_options">说话人选项</string>
     <string name="caption_input_level">麦克风电平</string>
+    <string name="export_choosing">请选择字幕的保存位置。</string>
+    <string name="export_writing">正在保存…</string>
+    <string name="export_cancelled">已取消保存，预览已保留。</string>
+    <string name="export_failed">文件未保存成功。预览已保留，可选择其他位置重试。</string>
+    <string name="export_saved">已保存到所选位置。</string>
+    <string name="export_another">另存一份</string>
+    <string name="export_choose_file">选择保存位置</string>
+    <string name="export_snapshot_gone">这份导出预览已失效，请重新打开字幕并导出。</string>
 </resources>

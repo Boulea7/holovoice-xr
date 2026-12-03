@@ -198,6 +198,7 @@ fun HoloVoiceMainWindow(
                             onCommitRename = controller::commitRenameSpeaker,
                             onCancelRename = controller::cancelRenameSpeaker,
                             onExport = controller::exportTranscript,
+                            onSaveExport = controller::saveExportPreview,
                             onCloseExportPreview = controller::closeExportPreview,
                         )
                     }
@@ -416,6 +417,7 @@ fun DetachedTranscriptWindow(
             onCommitRename = controller::commitRenameSpeaker,
             onCancelRename = controller::cancelRenameSpeaker,
             onExport = controller::exportTranscript,
+            onSaveExport = controller::saveExportPreview,
             onCloseExportPreview = controller::closeExportPreview,
             isDetachedWindow = true,
         )

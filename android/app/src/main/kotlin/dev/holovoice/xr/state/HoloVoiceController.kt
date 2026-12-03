@@ -1,7 +1,9 @@
 package dev.holovoice.xr.state
 
 import android.Manifest
+import android.content.ContentResolver
 import android.content.Context
+import android.net.Uri
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import dev.holovoice.xr.asr.OnDeviceSpeechEngine
@@ -12,6 +14,9 @@ import dev.holovoice.xr.audio.PcmReplayRingBuffer
 import dev.holovoice.xr.diarize.SpeakerClusteringEngine
 import dev.holovoice.xr.diarize.VoiceprintStore
 import dev.holovoice.xr.export.TranscriptFormatter
+import dev.holovoice.xr.export.TranscriptDocument
+import dev.holovoice.xr.export.ExportDraftCache
+import dev.holovoice.xr.export.ExportSaveState
 import dev.holovoice.xr.model.AudioSourceMode
 import dev.holovoice.xr.model.CaptionSegment
 import dev.holovoice.xr.model.ComputeTier
@@ -48,7 +53,8 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.io.File
+import dev.holovoice.xr.platform.LaunchActivity
+import kotlinx.coroutines.withContext
 
 /**
  * Shared stateful production controller for HoloVoice XR on PICO Space Pro (Android 16 ARM64):
@@ -85,6 +91,7 @@ class HoloVoiceController(
     private val pcmReplayRing = PcmReplayRingBuffer(maxBytes = 32_000)
 
     private var appContext: Context? = null
+    private var exportDraft: TranscriptDocument? = null
     private var voiceprintStore: VoiceprintStore? = null
     private var mdnsDiscovery: MdnsDaemonDiscovery? = null
     private var initialized = false
@@ -1000,20 +1007,79 @@ class HoloVoiceController(
     }
 
     fun exportTranscript(format: ExportFormat) {
+        if (_state.value.exportSaveState.busy) return
+        discardExportDraft()
         _state.update { machine.generateExportPreview(it, format) }
-        val ctx = appContext ?: return
         val content = _state.value.exportPreviewContent ?: return
-        scope.launch(Dispatchers.IO) {
-            runCatching {
-                val outDir = File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, "exports").apply { mkdirs() }
-                val file = File(outDir, "holovoice-transcript.${format.extension}")
-                file.writeText(content)
-                _state.update { it.copy(statusBanner = RuntimeStrings.savedExportBanner(format.label, file.name)) }
-            }
+        exportDraft = TranscriptDocument.create(format, content)
+        saveExportPreview()
+    }
+
+    fun saveExportPreview() {
+        if (_state.value.exportSaveState.busy) return
+        var draft = exportDraft ?: return
+        if (_state.value.exportSaveState == ExportSaveState.SAVED) {
+            draft = TranscriptDocument.create(draft.format, draft.text)
+            exportDraft = draft
+        }
+        val ctx = appContext
+        if (ctx == null) { setExportStatus(ExportSaveState.FAILED); return }
+        setExportStatus(ExportSaveState.CHOOSING)
+        scope.launch {
+            // A cache write failure must not prevent an in-memory snapshot from being saved.
+            withContext(Dispatchers.IO) { runCatching { ExportDraftCache(ctx.cacheDir).remember(draft) } }
+            if (exportDraft !== draft) return@launch
+            if (!LaunchActivity.chooseExportDestination(draft)) setExportStatus(ExportSaveState.FAILED)
         }
     }
 
+    fun onExportDestination(name: String, uri: Uri?, cancelled: Boolean, approved: Boolean) {
+        if (TranscriptDocument.formatForName(name) == null) return
+        val existing = exportDraft
+        if (existing != null && (existing.name != name || _state.value.exportSaveState != ExportSaveState.CHOOSING)) return
+        val ctx = appContext ?: return
+        setExportStatus(ExportSaveState.WRITING)
+        scope.launch {
+            val cache = ExportDraftCache(ctx.cacheDir)
+            val draft = existing ?: withContext(Dispatchers.IO) { runCatching { cache.restore(name) }.getOrNull() }
+            if (draft == null) {
+                _state.update { it.copy(statusBanner = ctx.getString(dev.holovoice.xr.R.string.export_snapshot_gone)) }
+                setExportStatus(ExportSaveState.FAILED)
+                return@launch
+            }
+            exportDraft = draft
+            _state.update {
+                it.copy(exportPreviewContent = draft.text, exportPreviewFormat = draft.format,
+                    displayMode = if (existing == null) DisplayMode.FEISHU_CALM else it.displayMode,
+                    transcriptDrawerOpen = if (existing == null) true else it.transcriptDrawerOpen)
+            }
+            if (cancelled) { setExportStatus(ExportSaveState.CANCELLED); return@launch }
+            if (!approved || uri?.scheme != ContentResolver.SCHEME_CONTENT || uri.authority.isNullOrBlank()) {
+                setExportStatus(ExportSaveState.FAILED)
+                return@launch
+            }
+            val saved = withContext(Dispatchers.IO) {
+                try {
+                    draft.save { ctx.contentResolver.openOutputStream(uri, "wt") }
+                    runCatching { cache.forget(draft.name) }
+                    true
+                } catch (_: Exception) { false }
+            }
+            if (exportDraft === draft) setExportStatus(if (saved) ExportSaveState.SAVED else ExportSaveState.FAILED)
+        }
+    }
+
+    private fun setExportStatus(status: ExportSaveState) = _state.update { it.copy(exportSaveState = status) }
+
+    private fun discardExportDraft() {
+        val name = exportDraft?.name ?: return
+        exportDraft = null
+        appContext?.let { ctx -> scope.launch(Dispatchers.IO) { ExportDraftCache(ctx.cacheDir).forget(name) } }
+    }
+
     fun closeExportPreview() {
+        if (_state.value.exportSaveState.busy) return
+        discardExportDraft()
         _state.update { machine.closeExportPreview(it) }
     }
 
