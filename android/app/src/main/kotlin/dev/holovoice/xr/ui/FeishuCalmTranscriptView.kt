@@ -31,9 +31,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.ButtonDefaults
-import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Text
-import com.pico.spatial.ui.design.TextField
 import dev.holovoice.xr.R
 import dev.holovoice.xr.export.TranscriptFormatter
 import dev.holovoice.xr.model.ExportFormat
@@ -113,6 +111,10 @@ fun FeishuCalmTranscriptView(
                     onClick = onToggleDrawer,
                     modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
                     size = ButtonDefaults.Regular,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = HoloVoiceTokens.SlateGlassChip,
+                        contentColor = HoloVoiceTokens.ChipTextLight,
+                    ),
                 ) {
                     Text(
                         text = stringResource(
@@ -192,18 +194,11 @@ fun FeishuCalmTranscriptView(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin),
                 ) {
-                    TextField(
+                    HoloVoiceTextField(
                         value = state.searchQuery,
                         onValueChange = onUpdateSearch,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = HoloVoiceTokens.HitMin),
-                        placeholder = {
-                            Text(
-                                text = stringResource(R.string.feishu_search_placeholder),
-                                style = HoloVoiceTokens.TranslationBody,
-                            )
-                        },
+                        modifier = Modifier.weight(1f),
+                        placeholderText = stringResource(R.string.feishu_search_placeholder),
                         singleLine = true,
                     )
 
@@ -211,6 +206,10 @@ fun FeishuCalmTranscriptView(
                         onClick = { onExport(ExportFormat.SRT) },
                         modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
                         size = ButtonDefaults.Regular,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = HoloVoiceTokens.SlateGlassChip,
+                            contentColor = HoloVoiceTokens.ChipTextLight,
+                        ),
                         leadingIcon = {
                             SpatialGlyph(iconRes = R.drawable.ic_hv_export, glyphSize = HoloVoiceTokens.GlyphSmall)
                         },
@@ -226,6 +225,10 @@ fun FeishuCalmTranscriptView(
                         onClick = { onExport(ExportFormat.VTT) },
                         modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
                         size = ButtonDefaults.Regular,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = HoloVoiceTokens.SlateGlassChip,
+                            contentColor = HoloVoiceTokens.ChipTextLight,
+                        ),
                     ) {
                         Text(
                             text = stringResource(R.string.feishu_export_vtt),
@@ -238,6 +241,10 @@ fun FeishuCalmTranscriptView(
                         onClick = { onExport(ExportFormat.MARKDOWN) },
                         modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
                         size = ButtonDefaults.Regular,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = HoloVoiceTokens.SlateGlassChip,
+                            contentColor = HoloVoiceTokens.ChipTextLight,
+                        ),
                     ) {
                         Text(
                             text = stringResource(R.string.feishu_export_md),
@@ -283,18 +290,11 @@ fun FeishuCalmTranscriptView(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin),
                     ) {
-                        TextField(
+                        HoloVoiceTextField(
                             value = state.renameDraft,
                             onValueChange = onUpdateRenameDraft,
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = HoloVoiceTokens.HitMin),
-                            placeholder = {
-                                Text(
-                                    text = stringResource(R.string.spatial_rename_hint),
-                                    style = HoloVoiceTokens.MetadataLabel,
-                                )
-                            },
+                            modifier = Modifier.weight(1f),
+                            placeholderText = stringResource(R.string.spatial_rename_hint),
                             singleLine = true,
                         )
                         Button(
@@ -302,8 +302,8 @@ fun FeishuCalmTranscriptView(
                             modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
                             size = ButtonDefaults.Regular,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = PicoTheme.colorScheme.fillPrimary,
-                                contentColor = PicoTheme.colorScheme.labelPrimaryLight,
+                                containerColor = HoloVoiceTokens.PrimaryCtaContainer,
+                                contentColor = HoloVoiceTokens.PrimaryCtaContent,
                             ),
                         ) {
                             Text(
@@ -316,6 +316,10 @@ fun FeishuCalmTranscriptView(
                             onClick = onCancelRename,
                             modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
                             size = ButtonDefaults.Regular,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = HoloVoiceTokens.SlateGlassChip,
+                                contentColor = HoloVoiceTokens.ChipTextLight,
+                            ),
                         ) {
                             Text(
                                 text = stringResource(R.string.provider_cancel),
@@ -351,6 +355,10 @@ fun FeishuCalmTranscriptView(
                                 onClick = onCloseExportPreview,
                                 modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
                                 size = ButtonDefaults.Regular,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = HoloVoiceTokens.SlateGlassChip,
+                                    contentColor = HoloVoiceTokens.ChipTextLight,
+                                ),
                             ) {
                                 Text(text = stringResource(R.string.provider_cancel), style = HoloVoiceTokens.MetadataLabel)
                             }
@@ -418,6 +426,10 @@ fun FeishuCalmTranscriptView(
                                             onClick = { onOpenRename(seg.speakerId) },
                                             modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
                                             size = ButtonDefaults.Small,
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = HoloVoiceTokens.SlateGlassChip,
+                                                contentColor = HoloVoiceTokens.ChipTextLight,
+                                            ),
                                         ) {
                                             Text(
                                                 text = stringResource(R.string.feishu_rename),
@@ -459,8 +471,8 @@ private fun FilterChipButton(
         modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
         size = ButtonDefaults.Regular,
         colors = ButtonDefaults.buttonColors(
-            containerColor = if (selected) HoloVoiceTokens.SelfSkyContainer else HoloVoiceTokens.GlassSurfaceSubtle,
-            contentColor = if (selected) HoloVoiceTokens.SelfSky else HoloVoiceTokens.TextSecondary,
+            containerColor = if (selected) HoloVoiceTokens.SelfSkyContainer else HoloVoiceTokens.SlateGlassChip,
+            contentColor = if (selected) HoloVoiceTokens.SelfSky else HoloVoiceTokens.ChipTextLight,
         ),
     ) {
         Text(

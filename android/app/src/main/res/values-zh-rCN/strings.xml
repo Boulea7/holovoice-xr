@@ -123,6 +123,7 @@
     <string name="provider_auto_route">自动算力容灾切换</string>
     <string name="provider_connect">保存并应用</string>
     <string name="provider_cancel">关闭</string>
+    <string name="provider_close_settings">关闭设置</string>
     <string name="provider_stereo_split">双发 USB 立体声左右分轨</string>
     <string name="provider_ready">就绪</string>
     <string name="provider_setup_needed">需配置</string>

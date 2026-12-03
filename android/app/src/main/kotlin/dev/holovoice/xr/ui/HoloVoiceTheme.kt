@@ -2,7 +2,10 @@ package dev.holovoice.xr.ui
 
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -16,6 +19,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pico.spatial.ui.design.Icon
 import com.pico.spatial.ui.design.LocalContentColor
+import com.pico.spatial.ui.design.Text
+import com.pico.spatial.ui.design.TextField
+import com.pico.spatial.ui.design.TextFieldDefaults
 import com.pico.spatial.ui.platform.HandController
 import com.pico.spatial.ui.platform.HandControllerHapticType
 import com.pico.spatial.ui.platform.LocalHandControllerHaptic
@@ -45,7 +51,14 @@ object HoloVoiceTokens {
     // Cloud Crystal calibrated dark-sapphire translucent glass layers (high contrast on bright passthrough, zero solid slabs)
     val GlassSurface = Color(0x8A10192B)
     val GlassSurfaceElevated = Color(0xBD142138)
+    val GlassModalSurface = Color(0xEB0F192D)
     val GlassSurfaceSubtle = Color(0x5C152238)
+    val SlateGlassChip = Color(0xBF1E293B)
+    val ChipTextLight = Color(0xFFE2E8F0)
+    val InputFieldContainer = Color(0xEB1A2740)
+    val InputPlaceholder = Color(0xFF94A3B8)
+    val PrimaryCtaContainer = Color(0xEB0284C7)
+    val PrimaryCtaContent = Color(0xFFF8FAFC)
     val GlassGalgameArc = Color(0xD60C1424)
     val GlassBorder = Color(0x4D94B8E8)
     val GlassBorderActive = Color(0xAA7DD3FC)
@@ -180,5 +193,48 @@ fun SpatialGlyph(
         contentDescription = contentDescription,
         modifier = Modifier.size(glyphSize),
         tint = tint,
+    )
+}
+
+/**
+ * Calibrated high-contrast spatial TextField for dark-sapphire translucent glass modals & drawers:
+ * Guarantees bright `#F4F8FF` input text, `#94A3B8` placeholder, crisp `#1A2740` container fill,
+ * subtle cyan/white border, and >= 60dp ergonomic hit height regardless of PICO host light/dark defaults.
+ */
+@Composable
+fun HoloVoiceTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    placeholderText: String? = null,
+    singleLine: Boolean = true,
+) {
+    val fieldShape = RoundedCornerShape(HoloVoiceTokens.ChipCorner)
+    TextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier
+            .heightIn(min = HoloVoiceTokens.HitMin)
+            .border(1.dp, HoloVoiceTokens.GlassBorderActive.copy(alpha = 0.50f), fieldShape),
+        placeholder = placeholderText?.let { label ->
+            {
+                Text(
+                    text = label,
+                    style = HoloVoiceTokens.MetadataLabel,
+                    color = HoloVoiceTokens.InputPlaceholder,
+                    maxLines = 1,
+                )
+            }
+        },
+        textStyle = HoloVoiceTokens.TranslationBody.copy(color = HoloVoiceTokens.TextPrimary),
+        singleLine = singleLine,
+        cornerRadius = HoloVoiceTokens.ChipCorner,
+        colors = TextFieldDefaults.textFieldColors(
+            textColor = HoloVoiceTokens.TextPrimary,
+            backgroundColor = HoloVoiceTokens.InputFieldContainer,
+            focusedColor = HoloVoiceTokens.SelfSky,
+            placeholderColor = HoloVoiceTokens.InputPlaceholder,
+            errorColor = HoloVoiceTokens.DangerRose,
+        ),
     )
 }

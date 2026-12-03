@@ -90,7 +90,7 @@ fun HoloVoiceMainWindow(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 24.dp, vertical = 20.dp),
+                .padding(start = 24.dp, top = 20.dp, end = 24.dp, bottom = 52.dp),
             verticalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin),
         ) {
             SinglePageHeader(

@@ -123,6 +123,7 @@
     <string name="provider_auto_route">Auto Tier Failover</string>
     <string name="provider_connect">Apply &amp; Connect</string>
     <string name="provider_cancel">Close</string>
+    <string name="provider_close_settings">Close Settings</string>
     <string name="provider_stereo_split">Dual-TX USB Stereo Split</string>
     <string name="provider_ready">Ready</string>
     <string name="provider_setup_needed">Setup Needed</string>

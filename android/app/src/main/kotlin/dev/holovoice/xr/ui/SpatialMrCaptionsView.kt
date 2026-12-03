@@ -38,9 +38,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.ButtonDefaults
-import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Text
-import com.pico.spatial.ui.design.TextField
 import dev.holovoice.xr.R
 import dev.holovoice.xr.model.CaptionSegment
 import dev.holovoice.xr.model.ConnectionStatus
@@ -132,12 +130,12 @@ fun SpatialMrCaptionsView(
             modeTabs.forEach { (mode, labelRes) ->
                 val selected = anchoringMode == mode
                 val containerColor by animateColorAsState(
-                    targetValue = if (selected) HoloVoiceTokens.SelfSkyContainer else HoloVoiceTokens.GlassSurfaceSubtle,
+                    targetValue = if (selected) HoloVoiceTokens.SelfSkyContainer else HoloVoiceTokens.SlateGlassChip,
                     animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
                     label = "anchorTabBg",
                 )
                 val contentColor by animateColorAsState(
-                    targetValue = if (selected) HoloVoiceTokens.SelfSky else HoloVoiceTokens.TextSecondary,
+                    targetValue = if (selected) HoloVoiceTokens.SelfSky else HoloVoiceTokens.ChipTextLight,
                     animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
                     label = "anchorTabFg",
                 )
@@ -174,7 +172,7 @@ fun SpatialMrCaptionsView(
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(HoloVoiceTokens.PillCorner))
-                    .background(HoloVoiceTokens.GlassSurfaceSubtle)
+                    .background(HoloVoiceTokens.SlateGlassChip)
                     .border(1.dp, HoloVoiceTokens.GlassBorder, RoundedCornerShape(HoloVoiceTokens.PillCorner))
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -192,7 +190,7 @@ fun SpatialMrCaptionsView(
                 Text(
                     text = faceBadgeText,
                     style = HoloVoiceTokens.MetadataLabel,
-                    color = HoloVoiceTokens.TextMetadata,
+                    color = HoloVoiceTokens.ChipTextLight,
                     maxLines = 1,
                 )
             }
@@ -244,8 +242,8 @@ fun SpatialMrCaptionsView(
                             modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
                             size = ButtonDefaults.Small,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (picked) accent.copy(alpha = 0.28f) else HoloVoiceTokens.GlassSurfaceSubtle,
-                                contentColor = if (picked) HoloVoiceTokens.TextPrimary else HoloVoiceTokens.TextSecondary,
+                                containerColor = if (picked) accent.copy(alpha = 0.28f) else HoloVoiceTokens.SlateGlassChip,
+                                contentColor = if (picked) HoloVoiceTokens.TextPrimary else HoloVoiceTokens.ChipTextLight,
                             ),
                         ) {
                             Text(text = spk.name, style = HoloVoiceTokens.MetadataLabel, maxLines = 1)
@@ -272,8 +270,8 @@ fun SpatialMrCaptionsView(
                                 modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
                                 size = ButtonDefaults.Small,
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (isCurrent) HoloVoiceTokens.SelfSkyContainer else HoloVoiceTokens.GlassSurfaceSubtle,
-                                    contentColor = if (isCurrent) HoloVoiceTokens.SelfSky else HoloVoiceTokens.TextPrimary,
+                                    containerColor = if (isCurrent) HoloVoiceTokens.SelfSkyContainer else HoloVoiceTokens.SlateGlassChip,
+                                    contentColor = if (isCurrent) HoloVoiceTokens.SelfSky else HoloVoiceTokens.ChipTextLight,
                                 ),
                             ) {
                                 Text(text = stringResource(labelRes), style = HoloVoiceTokens.MetadataLabel, maxLines = 1)
@@ -446,8 +444,8 @@ private fun PermissionOnboardingCard(
                 modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
                 size = ButtonDefaults.Regular,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = PicoTheme.colorScheme.fillPrimary,
-                    contentColor = PicoTheme.colorScheme.labelPrimaryLight,
+                    containerColor = HoloVoiceTokens.PrimaryCtaContainer,
+                    contentColor = HoloVoiceTokens.PrimaryCtaContent,
                 ),
                 leadingIcon = { SpatialGlyph(iconRes = R.drawable.ic_hv_mic) },
             ) {
@@ -461,6 +459,10 @@ private fun PermissionOnboardingCard(
                 onClick = onGrantCamera,
                 modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
                 size = ButtonDefaults.Regular,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = HoloVoiceTokens.SlateGlassChip,
+                    contentColor = HoloVoiceTokens.ChipTextLight,
+                ),
                 leadingIcon = { SpatialGlyph(iconRes = R.drawable.ic_hv_camera) },
             ) {
                 Text(
@@ -510,8 +512,8 @@ private fun ModelsMissingGuideCard(
                 modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
                 size = ButtonDefaults.Regular,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = PicoTheme.colorScheme.fillPrimary,
-                    contentColor = PicoTheme.colorScheme.labelPrimaryLight,
+                    containerColor = HoloVoiceTokens.PrimaryCtaContainer,
+                    contentColor = HoloVoiceTokens.PrimaryCtaContent,
                 ),
                 leadingIcon = { SpatialGlyph(iconRes = R.drawable.ic_hv_settings) },
             ) {
@@ -521,6 +523,10 @@ private fun ModelsMissingGuideCard(
                 onClick = onRefreshModels,
                 modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
                 size = ButtonDefaults.Regular,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = HoloVoiceTokens.SlateGlassChip,
+                    contentColor = HoloVoiceTokens.ChipTextLight,
+                ),
             ) {
                 Text(text = stringResource(R.string.tier_on_device), style = HoloVoiceTokens.MetadataLabel)
             }
@@ -565,6 +571,10 @@ private fun ListeningReadyEmptyCard(
                 onClick = onGrantCamera,
                 modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
                 size = ButtonDefaults.Regular,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = HoloVoiceTokens.SlateGlassChip,
+                    contentColor = HoloVoiceTokens.ChipTextLight,
+                ),
                 leadingIcon = { SpatialGlyph(iconRes = R.drawable.ic_hv_camera) },
             ) {
                 Text(text = stringResource(R.string.perm_grant_camera), style = HoloVoiceTokens.MetadataLabel)
@@ -643,8 +653,8 @@ private fun SpeakerAnchorCaptionCard(
                 modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
                 size = ButtonDefaults.Small,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (speaker.anchor.pinned) accent.copy(alpha = 0.28f) else HoloVoiceTokens.GlassSurfaceSubtle,
-                    contentColor = if (speaker.anchor.pinned) accent else HoloVoiceTokens.TextSecondary,
+                    containerColor = if (speaker.anchor.pinned) accent.copy(alpha = 0.28f) else HoloVoiceTokens.SlateGlassChip,
+                    contentColor = if (speaker.anchor.pinned) accent else HoloVoiceTokens.ChipTextLight,
                 ),
                 leadingIcon = {
                     SpatialGlyph(iconRes = R.drawable.ic_hv_pin, glyphSize = HoloVoiceTokens.GlyphSmall)
@@ -688,20 +698,13 @@ private fun SpeakerAnchorCaptionCard(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin),
             ) {
-                TextField(
+                HoloVoiceTextField(
                     value = renameDraft,
                     onValueChange = { renameDraft = it },
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = HoloVoiceTokens.HitMin),
-                    placeholder = {
-                        Text(
-                            text = stringResource(R.string.spatial_rename_hint),
-                            style = HoloVoiceTokens.MetadataLabel,
-                        )
-                    },
+                    modifier = Modifier.weight(1f),
+                    placeholderText = stringResource(R.string.spatial_rename_hint),
                     singleLine = true,
                 )
                 Button(
@@ -715,8 +718,8 @@ private fun SpeakerAnchorCaptionCard(
                     modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
                     size = ButtonDefaults.Small,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = PicoTheme.colorScheme.fillPrimary,
-                        contentColor = PicoTheme.colorScheme.labelPrimaryLight,
+                        containerColor = HoloVoiceTokens.PrimaryCtaContainer,
+                        contentColor = HoloVoiceTokens.PrimaryCtaContent,
                     ),
                 ) {
                     Text(text = stringResource(R.string.spatial_save_name), style = HoloVoiceTokens.MetadataLabel)
@@ -738,8 +741,8 @@ private fun SpeakerAnchorCaptionCard(
                     modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
                     size = ButtonDefaults.Small,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = HoloVoiceTokens.GlassSurfaceSubtle,
-                        contentColor = HoloVoiceTokens.TextSecondary,
+                        containerColor = HoloVoiceTokens.SlateGlassChip,
+                        contentColor = HoloVoiceTokens.ChipTextLight,
                     ),
                     leadingIcon = {
                         SpatialGlyph(iconRes = R.drawable.ic_hv_voiceprint, glyphSize = HoloVoiceTokens.GlyphSmall)

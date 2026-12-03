@@ -149,8 +149,8 @@ fun GalgameNovelModeView(
                     modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
                     size = ButtonDefaults.Regular,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isBookmarked) crestColor.copy(alpha = 0.28f) else HoloVoiceTokens.GlassSurfaceSubtle,
-                        contentColor = if (isBookmarked) crestColor else HoloVoiceTokens.TextPrimary,
+                        containerColor = if (isBookmarked) crestColor.copy(alpha = 0.28f) else HoloVoiceTokens.SlateGlassChip,
+                        contentColor = if (isBookmarked) crestColor else HoloVoiceTokens.ChipTextLight,
                     ),
                 ) {
                     Text(
@@ -165,6 +165,10 @@ fun GalgameNovelModeView(
                 onClick = onToggleBacklog,
                 modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
                 size = ButtonDefaults.Regular,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = HoloVoiceTokens.SlateGlassChip,
+                    contentColor = HoloVoiceTokens.ChipTextLight,
+                ),
                 leadingIcon = {
                     SpatialGlyph(iconRes = R.drawable.ic_hv_transcript)
                 },
