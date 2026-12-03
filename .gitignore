@@ -53,5 +53,4 @@ android/local.properties
 android/*.iml
 android/**/*.apk
 android/**/*.aab
-android/assets/
 android/.vibelab/

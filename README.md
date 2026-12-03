@@ -9,6 +9,7 @@
 [![WebSpatial 2.0](https://img.shields.io/badge/WebSpatial%202.0-React%2019-34D399.svg)](./web/package.json)
 [![Go Daemon](https://img.shields.io/badge/Go%201.24-Daemon%20v0.2.0-00ADD8.svg)](./engine/go.mod)
 [![16KB ELF Aligned](https://img.shields.io/badge/Android%2016-16KB%20ELF%20%2B%20PXRC--R1001-F472B6.svg)](./.github/workflows/ci.yml)
+[![PICO Space Program 2026](https://img.shields.io/badge/PICO%20Space%20Program-2026%20Ready-EC4899.svg)](./docs/CONTEST_SUBMISSION_KIT.md)
 
 ---
 
@@ -27,9 +28,17 @@
 
 ## Live Spatial MR Preview / 实机空间演示
 
-> **On-Headset Capture Showcase Slot**: Real PICO Space Pro mixed-reality captures (Spatial Per-Speaker MR Stage, 2.5s CAM++ 192-dim Voiceprint Enrollment, Phone Companion QR Pairing, and Detached `HoloVoiceTranscriptWindow`) are published with each [GitHub Release](https://github.com/Boulea7/holovoice-xr/releases).
->
-> **实机录制预览位**：真实 PICO Space Pro 头显录制的空间原位双语字幕、2.5 秒 CAM++ 声纹录入、手机伴侣麦扫码配对与独立会议纪要窗口演示素材随 [GitHub Releases](https://github.com/Boulea7/holovoice-xr/releases) 同步发布。
+<p align="center">
+  <img src="./docs/media/holovoice-xr-preview.webp" alt="HoloVoice XR real PICO Space Pro on-headset spatial MR capture — 100% offline ARM64 Cloud Crystal HUD and Phone Companion modal" width="100%" />
+</p>
+
+> **Real PICO Space Pro On-Headset Capture (`100% Offline ARM64` + Phone Companion Modal)** — Watch the full `1920×1080 @ 30fps` showcase video (`holovoice-xr-showcase.mp4`) and download prebuilt APKs, cross-platform `holovoice-daemon` binaries, and Vibe Lab banners in [**GitHub Release `v0.2.0`**](https://github.com/Boulea7/holovoice-xr/releases/tag/v0.2.0).
+
+| On-Device Offline Cloud Crystal HUD (`端侧 ARM64 离线引擎就绪`) | Zero-Install Phone Companion Modal (`手机伴侣麦`) |
+| :---: | :---: |
+| ![HoloVoice XR On-Device Offline Cloud Crystal HUD](./docs/media/holovoice-xr-poster.png) | ![HoloVoice XR Phone Companion Modal](./docs/media/holovoice-xr-qr-poster.png) |
+
+*All on-headset showcase captures are privacy-scrubbed for public release (pairing QR, temporary LAN IP, and 6-digit pairing code blurred).*
 
 ---
 
@@ -126,6 +135,7 @@ flowchart LR
 | [`scripts/push-offline-models.sh`](./scripts/push-offline-models.sh) | Downloads `sherpa-onnx v2.0.3` static AAR + 5 verified GMS-free ONNX models into `~/.cache/holovoice-models/` and pushes via ADB to PICO Space Pro |
 | [`docs/OFFLINE_MODELS_AND_LATENCY.md`](./docs/OFFLINE_MODELS_AND_LATENCY.md) | Verified model URLs, byte sizes, `SM8850P` RAM/thermal budgets, 4-tier latency table, `AudioSource.UNPROCESSED` fix & cranium-anchored anti-bounce math |
 | [`docs/PROTOCOL_AND_PROVIDERS.md`](./docs/PROTOCOL_AND_PROVIDERS.md) | Canonical `v0.2.0` REST/WS/SSE/NDJSON schema, Bearer pairing, mDNS TXT, Phone Companion, Deepgram/OpenAI/Doubao codecs & Translator API |
+| [`docs/CONTEST_SUBMISSION_KIT.md`](./docs/CONTEST_SUBMISSION_KIT.md) | PICO Vibe Lab & Space Program 2026 submission kit, `<3 min` real on-headset demo shotlist, rubric alignment & verified banner checklist |
 | [`skills/holovoice/SKILL.md`](./skills/holovoice/SKILL.md) | Turnkey AI Agent Skill for 1-command model provisioning, APK build/install, Mac LAN offload, and troubleshooting |
 | [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) | Automated CI across Go (`-race` + cross-compile), Python `local_asr`, WebSpatial, Android APK + 16 KB ELF + `PXRC-R1001`, and Zero-Leak / Zero-Demo Audit |
 

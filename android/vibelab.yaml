@@ -29,6 +29,7 @@ app:
     - vibelab_server_vibe_app_tag_accessibility
   category: application
   icon: app/src/main/res/mipmap-xxxhdpi/ic_spatial_launcher.png
+  landscape: assets/banner-wide-2560x1440.png
   videos: []
 
 version:
@@ -50,7 +51,7 @@ build:
   repo_visibility: public
   tech_stack: android_spatial
   ai_tool: Antigravity
-  ai_model: gemini-4-neon-xhigh
+  ai_model: gemini-pro
   features:
     - hand_tracking
     - eye_tracking
