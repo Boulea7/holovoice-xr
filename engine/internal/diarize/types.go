@@ -1,6 +1,14 @@
 package diarize
 
-import "math"
+import (
+	"context"
+	"math"
+)
+
+// CAMPlusPlusEmbeddingDim is the single unified neural speaker embedding dimension
+// shared across on-device Android sherpa-onnx, Mac Python local_asr, and Go holovoice-daemon
+// (3D-Speaker CAM++: 3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx).
+const CAMPlusPlusEmbeddingDim = 192
 
 // SpeakerRole classifies whether a speaker is the headset wearer ("self") or another person.
 type SpeakerRole string
@@ -9,6 +17,17 @@ const (
 	RoleSelf         SpeakerRole = "self"
 	RoleInterlocutor SpeakerRole = "interlocutor"
 )
+
+// Audio source role constants for routing headset wearer vs Phone Companion interlocutor mics.
+const (
+	SourceRoleWearerMic       = "wearer_mic"
+	SourceRoleInterlocutorMic = "interlocutor_mic"
+)
+
+// EmbeddingExtractor extracts a unified 192-dim CAM++ speaker embedding from real PCM16 LE mono audio.
+type EmbeddingExtractor interface {
+	ExtractEmbedding(ctx context.Context, pcm []byte, sampleRateHz int) ([]float32, error)
+}
 
 // Anchor3D represents a speaker's spatial position around the listener in the XR scene.
 // AzimuthDeg: 0 is straight ahead, negative is left, positive is right.
@@ -51,9 +70,8 @@ func (a Anchor3D) NormalizeCoords() Anchor3D {
 	return a
 }
 
-// SmoothAnchor applies exponential moving average (alpha=0.15 by default) when the spatial
-// displacement exceeds the jitter deadband (0.08m), avoiding subtitle wobble in XR.
-// Pinned updates snap immediately.
+// SmoothAnchor applies exponential moving average when the spatial displacement exceeds
+// the jitter deadband, avoiding subtitle wobble in XR. Pinned updates snap immediately.
 func SmoothAnchor(prev, next Anchor3D, alpha float64, deadbandM float64) Anchor3D {
 	prev = prev.NormalizeCoords()
 	next = next.NormalizeCoords()
@@ -87,18 +105,25 @@ type Speaker struct {
 	Anchor      Anchor3D    `json:"anchor"`
 	Active      bool        `json:"active"`
 	LastSpokeMs int64       `json:"last_spoke_ms"`
+	Aliases     []string    `json:"aliases,omitempty"`
 }
 
-// AudioFeatures captures lightweight acoustic metrics and a voiceprint vector.
+// SpeakerSnapshot captures a speaker along with its persisted 192-dim CAM++ centroid and sample count.
+type SpeakerSnapshot struct {
+	Speaker   Speaker
+	Embedding []float32
+	Samples   int
+}
+
+// AudioFeatures captures lightweight acoustic metrics computed directly from PCM16 LE mono frames.
 type AudioFeatures struct {
-	RMS              float64   `json:"rms"`
-	EnergyDB         float64   `json:"energy_db"`
-	ZeroCrossingRate float64   `json:"zcr"`
-	DurationMs       int       `json:"duration_ms"`
-	Embedding        []float32 `json:"embedding,omitempty"`
+	RMS              float64 `json:"rms"`
+	EnergyDB         float64 `json:"energy_db"`
+	ZeroCrossingRate float64 `json:"zcr"`
+	DurationMs       int     `json:"duration_ms"`
 }
 
-// EnrollRequest defines the payload for 3-second voiceprint enrollment.
+// EnrollRequest defines the payload for real voiceprint enrollment (real PCM16 or 192-dim CAM++ vector).
 type EnrollRequest struct {
 	SpeakerID    string      `json:"speaker_id,omitempty"`
 	Name         string      `json:"name,omitempty"`
@@ -128,6 +153,8 @@ type AssignInput struct {
 	Embedding   []float32
 	EnergyDB    float64
 	ChannelHint string // "", "left" (self), "right" (interlocutor)
+	SourceRole  string // "", "wearer_mic", "interlocutor_mic"
+	DurationMs  int    // Speech duration in ms (used to prevent short-utterance cluster thrashing)
 	Anchor      *Anchor3D
 	TimestampMs int64
 }

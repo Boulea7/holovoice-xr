@@ -21,23 +21,36 @@ export function toHttpBaseUrl(url: string): string {
   return trimmed.replace(/\/ws\/captions$/, '')
 }
 
-export function toCaptionsWsUrl(url: string, wsPath = '/ws/captions'): string {
+export function toCaptionsWsUrl(url: string, wsPath = '/ws/captions', token?: string): string {
   const httpBase = toHttpBaseUrl(url)
   const normalizedPath = wsPath.startsWith('/') ? wsPath : `/${wsPath}`
+  let wsUrl: string
   if (httpBase.startsWith('https://')) {
-    return `wss://${httpBase.slice(8)}${normalizedPath}`
+    wsUrl = `wss://${httpBase.slice(8)}${normalizedPath}`
+  } else if (httpBase.startsWith('http://')) {
+    wsUrl = `ws://${httpBase.slice(7)}${normalizedPath}`
+  } else {
+    wsUrl = `ws://${httpBase}${normalizedPath}`
   }
-  if (httpBase.startsWith('http://')) {
-    return `ws://${httpBase.slice(7)}${normalizedPath}`
+  const cleanToken = token?.trim()
+  if (cleanToken) {
+    const sep = wsUrl.includes('?') ? '&' : '?'
+    wsUrl = `${wsUrl}${sep}token=${encodeURIComponent(cleanToken)}`
   }
-  return `ws://${httpBase}${normalizedPath}`
+  return wsUrl
 }
 
-async function fetchJson(url: string, init?: RequestInit): Promise<unknown> {
+function authHeaders(token?: string): Record<string, string> {
+  const clean = token?.trim()
+  return clean ? { Authorization: `Bearer ${clean}` } : {}
+}
+
+async function fetchJson(url: string, init?: RequestInit, token?: string): Promise<unknown> {
   const res = await fetch(url, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
+      ...authHeaders(token),
       ...(init?.headers ?? {}),
     },
   })
@@ -47,8 +60,8 @@ async function fetchJson(url: string, init?: RequestInit): Promise<unknown> {
   return res.json()
 }
 
-export async function fetchDaemonHealth(baseUrl: string): Promise<DaemonHealth> {
-  const data = await fetchJson(`${toHttpBaseUrl(baseUrl)}/api/v1/health`)
+export async function fetchDaemonHealth(baseUrl: string, token?: string): Promise<DaemonHealth> {
+  const data = await fetchJson(`${toHttpBaseUrl(baseUrl)}/api/v1/health`, undefined, token)
   return normalizeHealth(data)
 }
 
@@ -61,21 +74,26 @@ export async function patchDaemonConfig(
     vadMode?: VadMode
     sampleRateHz?: number
   },
+  token?: string,
 ): Promise<unknown> {
-  return fetchJson(`${toHttpBaseUrl(baseUrl)}/api/v1/config`, {
-    method: 'PATCH',
-    body: JSON.stringify({
-      provider: patch.provider,
-      target_lang: patch.targetLang,
-      bilingual: patch.bilingual,
-      vad_mode: patch.vadMode,
-      sample_rate_hz: patch.sampleRateHz,
-    }),
-  })
+  return fetchJson(
+    `${toHttpBaseUrl(baseUrl)}/api/v1/config`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({
+        provider: patch.provider,
+        target_lang: patch.targetLang,
+        bilingual: patch.bilingual,
+        vad_mode: patch.vadMode,
+        sample_rate_hz: patch.sampleRateHz,
+      }),
+    },
+    token,
+  )
 }
 
-export async function fetchDaemonSpeakers(baseUrl: string): Promise<Speaker[]> {
-  const data = (await fetchJson(`${toHttpBaseUrl(baseUrl)}/api/v1/speakers`)) as {
+export async function fetchDaemonSpeakers(baseUrl: string, token?: string): Promise<Speaker[]> {
+  const data = (await fetchJson(`${toHttpBaseUrl(baseUrl)}/api/v1/speakers`, undefined, token)) as {
     speakers?: unknown[]
   }
   const raw = Array.isArray(data?.speakers) ? data.speakers : []
@@ -88,21 +106,26 @@ export async function enrollDaemonSpeaker(
     speakerId?: string
     name?: string
     durationMs: number
-    pcmB64?: string
+    pcmB64: string
     sampleRateHz?: number
   },
+  token?: string,
 ): Promise<Speaker | null> {
-  const data = (await fetchJson(`${toHttpBaseUrl(baseUrl)}/api/v1/speakers/enroll`, {
-    method: 'POST',
-    body: JSON.stringify({
-      speaker_id: payload.speakerId ?? 'me',
-      name: payload.name ?? 'Me',
-      role: 'self',
-      duration_ms: payload.durationMs,
-      pcm_b64: payload.pcmB64,
-      sample_rate_hz: payload.sampleRateHz ?? 16000,
-    }),
-  })) as { speaker?: unknown }
+  const data = (await fetchJson(
+    `${toHttpBaseUrl(baseUrl)}/api/v1/speakers/enroll`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        speaker_id: payload.speakerId ?? 'me',
+        name: payload.name ?? 'Me',
+        role: 'self',
+        duration_ms: payload.durationMs,
+        pcm_b64: payload.pcmB64,
+        sample_rate_hz: payload.sampleRateHz ?? 16000,
+      }),
+    },
+    token,
+  )) as { speaker?: unknown }
   return normalizeSpeaker(data?.speaker)
 }
 
@@ -110,6 +133,7 @@ export async function renameDaemonSpeaker(
   baseUrl: string,
   speakerId: string,
   name: string,
+  token?: string,
 ): Promise<Speaker | null> {
   const data = (await fetchJson(
     `${toHttpBaseUrl(baseUrl)}/api/v1/speakers/${encodeURIComponent(speakerId)}`,
@@ -117,6 +141,7 @@ export async function renameDaemonSpeaker(
       method: 'PATCH',
       body: JSON.stringify({ name }),
     },
+    token,
   )) as { speaker?: unknown }
   return normalizeSpeaker(data?.speaker)
 }
@@ -125,6 +150,7 @@ export async function pinDaemonSpeakerAnchor(
   baseUrl: string,
   speakerId: string,
   anchor: SpatialAnchor,
+  token?: string,
 ): Promise<Speaker | null> {
   const data = (await fetchJson(
     `${toHttpBaseUrl(baseUrl)}/api/v1/speakers/${encodeURIComponent(speakerId)}/anchor`,
@@ -140,6 +166,7 @@ export async function pinDaemonSpeakerAnchor(
         z: anchor.z,
       }),
     },
+    token,
   )) as { speaker?: unknown }
   return normalizeSpeaker(data?.speaker)
 }
@@ -147,6 +174,7 @@ export async function pinDaemonSpeakerAnchor(
 export async function fetchDaemonTranscript(
   baseUrl: string,
   params?: { speakerId?: string; q?: string; selfOnly?: boolean },
+  token?: string,
 ): Promise<CaptionSegment[]> {
   const search = new URLSearchParams({ format: 'json' })
   if (params?.speakerId) search.set('speaker_id', params.speakerId)
@@ -154,6 +182,8 @@ export async function fetchDaemonTranscript(
   if (params?.selfOnly) search.set('self_only', 'true')
   const data = (await fetchJson(
     `${toHttpBaseUrl(baseUrl)}/api/v1/transcript?${search.toString()}`,
+    undefined,
+    token,
   )) as { segments?: unknown[] }
   const raw = Array.isArray(data?.segments) ? data.segments : []
   return raw.map(normalizeSegment).filter((s): s is CaptionSegment => s !== null)
@@ -173,11 +203,11 @@ export class HoloVoiceSocketClient {
 
   constructor(private readonly callbacks: SocketClientCallbacks) {}
 
-  connect(daemonUrl: string, wsPath = '/ws/captions'): void {
+  connect(daemonUrl: string, wsPath = '/ws/captions', token?: string): void {
     this.disconnect()
     this.closedManually = false
     this.attempt = 0
-    this.openSocket(toCaptionsWsUrl(daemonUrl, wsPath))
+    this.openSocket(toCaptionsWsUrl(daemonUrl, wsPath, token))
   }
 
   disconnect(): void {
@@ -258,7 +288,7 @@ export class HoloVoiceSocketClient {
   private openSocket(wsUrl: string): void {
     this.callbacks.onStateChange(
       this.attempt === 0 ? 'connecting' : 'reconnecting',
-      `Connecting to ${wsUrl}`,
+      'Connecting to holovoice-daemon',
     )
 
     try {
@@ -268,7 +298,7 @@ export class HoloVoiceSocketClient {
 
       socket.onopen = () => {
         this.attempt = 0
-        this.callbacks.onStateChange('connected', `Connected to ${wsUrl}`)
+        this.callbacks.onStateChange('connected', 'Connected to holovoice-daemon')
         this.heartbeatTimer = setInterval(() => {
           this.sendJson({ type: 'ping' })
         }, 15000)
@@ -284,7 +314,7 @@ export class HoloVoiceSocketClient {
 
       socket.onerror = () => {
         if (!this.closedManually) {
-          this.callbacks.onStateChange('error', 'Daemon unreachable — Offline Demo ready')
+          this.callbacks.onStateChange('error', 'holovoice-daemon unreachable')
         }
       }
 
@@ -300,7 +330,7 @@ export class HoloVoiceSocketClient {
           this.callbacks.onStateChange('reconnecting', `Reconnecting (${this.attempt}/3)...`)
           this.reconnectTimer = setTimeout(() => this.openSocket(wsUrl), delayMs)
         } else {
-          this.callbacks.onStateChange('error', 'Daemon unreachable — switched to local state')
+          this.callbacks.onStateChange('disconnected', 'holovoice-daemon offline')
         }
       }
     } catch {

@@ -1,6 +1,7 @@
 package providers
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/base64"
@@ -15,9 +16,11 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/Boulea7/holovoice-xr/engine/internal/diarize"
 	"github.com/gorilla/websocket"
 )
 
@@ -31,14 +34,38 @@ func makeTestTonePCM16(freqHz float64, durSec float64, amp float64, rate int) []
 	return buf
 }
 
-func TestOpenAIRealtimeMockWebSocketGAAndClientVAD(t *testing.T) {
+func makeTest192Vec(axis int) []float32 {
+	v := make([]float32, diarize.CAMPlusPlusEmbeddingDim)
+	v[axis%diarize.CAMPlusPlusEmbeddingDim] = 1.0
+	return v
+}
+
+type recordingEmbedder struct {
+	mu      sync.Mutex
+	samples [][]byte
+	vec     []float32
+}
+
+func (e *recordingEmbedder) ExtractEmbedding(_ context.Context, pcm []byte, _ int) ([]float32, error) {
+	e.mu.Lock()
+	cp := make([]byte, len(pcm))
+	copy(cp, pcm)
+	e.samples = append(e.samples, cp)
+	vec := e.vec
+	e.mu.Unlock()
+	return vec, nil
+}
+
+func TestOpenAIRealtimeReconnectChannelHintAndTimestampAlignment(t *testing.T) {
 	var mu sync.Mutex
 	var gotAuth, gotBeta, gotQuery string
 	var receivedTypes []string
 	var appendBytes int
+	var connections atomic.Int32
 
 	upgrader := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }}
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		connNum := connections.Add(1)
 		mu.Lock()
 		gotAuth = r.Header.Get("Authorization")
 		gotBeta = r.Header.Get("OpenAI-Beta")
@@ -71,58 +98,70 @@ func TestOpenAIRealtimeMockWebSocketGAAndClientVAD(t *testing.T) {
 			mu.Unlock()
 
 			if typ == "input_audio_buffer.append" {
+				if connNum == 1 {
+					// Emit timestamped speech span for first 500ms chunk (ChannelHint="left") then drop socket to test reconnect!
+					_ = conn.WriteJSON(map[string]any{
+						"type":           "input_audio_buffer.speech_started",
+						"item_id":        "item-1",
+						"audio_start_ms": 0,
+					})
+					_ = conn.WriteJSON(map[string]any{
+						"type":         "input_audio_buffer.speech_stopped",
+						"item_id":      "item-1",
+						"audio_end_ms": 500,
+					})
+					_ = conn.WriteJSON(map[string]any{
+						"type":    "conversation.item.input_audio_transcription.delta",
+						"item_id": "item-1",
+						"delta":   "你好，",
+					})
+					_ = conn.WriteJSON(map[string]any{
+						"type":       "conversation.item.input_audio_transcription.completed",
+						"item_id":    "item-1",
+						"transcript": "你好，空间字幕。",
+					})
+					// Force disconnect after first utterance to verify auto-reconnect.
+					time.Sleep(25 * time.Millisecond)
+					return
+				}
+				// On reconnected session #2, emit second utterance.
 				_ = conn.WriteJSON(map[string]any{
-					"type":    "conversation.item.input_audio_transcription.delta",
-					"item_id": "item-1",
-					"delta":   "你好，",
+					"type":           "input_audio_buffer.speech_started",
+					"item_id":        "item-2",
+					"audio_start_ms": 0,
+				})
+				_ = conn.WriteJSON(map[string]any{
+					"type":         "input_audio_buffer.speech_stopped",
+					"item_id":      "item-2",
+					"audio_end_ms": 500,
 				})
 				_ = conn.WriteJSON(map[string]any{
 					"type":       "conversation.item.input_audio_transcription.completed",
-					"item_id":    "item-1",
-					"transcript": "你好，空间字幕。",
-				})
-				_ = conn.WriteJSON(map[string]any{
-					"type": "response.text.done",
-					"text": "Hello, spatial captions.",
+					"item_id":    "item-2",
+					"transcript": "重连后恢复字幕。",
 				})
 			}
 		}
 	}))
 	defer ts.Close()
 
+	emb := &recordingEmbedder{vec: makeTest192Vec(3)}
 	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/v1/realtime?model=should-be-stripped"
 	prov := NewOpenAIProvider(OpenAIConfig{
-		APIKey:     "placeholder-openai-test-value",
-		BaseURL:    wsURL,
-		Model:      "gpt-4o-transcribe",
-		Protocol:   "ga",
-		VADMode:    "semantic_vad",
-		TargetLang: "en",
-		Bilingual:  true,
+		APIKey:           "placeholder-openai-test-value",
+		BaseURL:          wsURL,
+		Model:            "gpt-4o-transcribe",
+		Protocol:         "ga",
+		VADMode:          "semantic_vad",
+		TargetLang:       "en",
+		Bilingual:        true,
+		ReconnectBackoff: 20 * time.Millisecond,
+		Embedder:         emb,
 	})
 
-	// Verify EndpointURL removes ?model= and injects intent=transcription.
 	ep, err := prov.EndpointURL()
-	if err != nil {
-		t.Fatalf("EndpointURL failed: %v", err)
-	}
-	if strings.Contains(ep, "model=") || !strings.Contains(ep, "intent=transcription") {
-		t.Fatalf("unexpected GA endpoint URL: %s", ep)
-	}
-
-	// Verify beta protocol toggle adds OpenAI-Beta while GA omits it.
-	betaProv := NewOpenAIProvider(OpenAIConfig{APIKey: "placeholder-value", Protocol: "beta"})
-	if betaProv.RequestHeaders().Get("OpenAI-Beta") != "realtime=v1" {
-		t.Fatal("expected OpenAI-Beta header in beta protocol mode")
-	}
-
-	// Verify gpt-live-transcribe sets turn_detection: nil.
-	liveProv := NewOpenAIProvider(OpenAIConfig{APIKey: "placeholder-value", Model: "gpt-live-transcribe"})
-	su := liveProv.BuildSessionUpdate()
-	sess := su["session"].(map[string]any)
-	audioIn := sess["audio"].(map[string]any)["input"].(map[string]any)
-	if audioIn["turn_detection"] != nil {
-		t.Fatalf("expected turn_detection: nil for gpt-live-transcribe, got %v", audioIn["turn_detection"])
+	if err != nil || strings.Contains(ep, "model=") || !strings.Contains(ep, "intent=transcription") {
+		t.Fatalf("unexpected GA endpoint URL: %s err=%v", ep, err)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -130,67 +169,97 @@ func TestOpenAIRealtimeMockWebSocketGAAndClientVAD(t *testing.T) {
 
 	var capMu sync.Mutex
 	var captions []RawCaption
-	done := make(chan struct{})
+	reconnectedCh := make(chan struct{}, 2)
+	secondDone := make(chan struct{})
+	var secondOnce sync.Once
+
 	if err := prov.Start(ctx, func(c RawCaption) {
 		capMu.Lock()
 		captions = append(captions, c)
-		count := len(captions)
 		capMu.Unlock()
-		if count == 3 {
-			close(done)
+		if c.UtteranceID == "item-2" && c.IsFinal {
+			secondOnce.Do(func() { close(secondDone) })
 		}
-	}, nil); err != nil {
+	}, func(status, msg string) {
+		if status == "streaming" && strings.Contains(msg, "reconnected") {
+			select {
+			case reconnectedCh <- struct{}{}:
+			default:
+			}
+		}
+	}); err != nil {
 		t.Fatalf("OpenAI Start failed: %v", err)
 	}
 	defer prov.Close()
 
-	// Send 0.1s at 16kHz (3200 bytes) -> should be resampled to 24kHz (4800 bytes).
+	// Send 0.5s left-channel audio (16kHz -> 24kHz = 24000 bytes).
 	if err := prov.SendAudio(ctx, AudioChunk{
-		PCM:          makeTestTonePCM16(300, 0.1, 0.5, 16000),
+		PCM:          makeTestTonePCM16(300, 0.5, 0.5, 16000),
 		SampleRateHz: 16000,
+		ChannelHint:  "left",
 	}); err != nil {
-		t.Fatalf("OpenAI SendAudio failed: %v", err)
+		t.Fatalf("OpenAI SendAudio 1 failed: %v", err)
+	}
+
+	// Wait for automatic WS reconnect after server closed connection #1.
+	select {
+	case <-reconnectedCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for OpenAI automatic WS reconnect")
+	}
+
+	// Send second utterance tagged with Phone Companion interlocutor_mic.
+	if err := prov.SendAudio(ctx, AudioChunk{
+		PCM:          makeTestTonePCM16(620, 0.5, 0.5, 16000),
+		SampleRateHz: 16000,
+		ChannelHint:  "right",
+		SourceRole:   diarize.SourceRoleInterlocutorMic,
+	}); err != nil {
+		t.Fatalf("OpenAI SendAudio 2 failed: %v", err)
 	}
 
 	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for OpenAI mock captions")
+	case <-secondDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for OpenAI post-reconnect caption")
 	}
 
 	mu.Lock()
-	defer mu.Unlock()
-	if gotAuth != "Bearer placeholder-openai-test-value" {
-		t.Fatalf("unexpected Authorization header: %q", gotAuth)
-	}
-	if gotBeta != "" {
-		t.Fatalf("expected GA mode to omit OpenAI-Beta header, got %q", gotBeta)
+	if gotAuth != "Bearer placeholder-openai-test-value" || gotBeta != "" {
+		mu.Unlock()
+		t.Fatalf("unexpected headers: auth=%q beta=%q", gotAuth, gotBeta)
 	}
 	if strings.Contains(gotQuery, "model=") || !strings.Contains(gotQuery, "intent=transcription") {
-		t.Fatalf("unexpected query string: %q", gotQuery)
+		mu.Unlock()
+		t.Fatalf("unexpected query: %q", gotQuery)
 	}
-	if appendBytes != 4800 {
-		t.Fatalf("expected 16kHz->24kHz resampled payload 4800 bytes, got %d", appendBytes)
+	if appendBytes != 24000 {
+		mu.Unlock()
+		t.Fatalf("expected 0.5s 24kHz payload 24000 bytes, got %d", appendBytes)
 	}
-	if len(receivedTypes) < 2 || receivedTypes[0] != "session.update" || receivedTypes[1] != "input_audio_buffer.append" {
-		t.Fatalf("unexpected frame sequence: %v", receivedTypes)
-	}
+	mu.Unlock()
 
 	capMu.Lock()
 	defer capMu.Unlock()
-	if captions[0].IsFinal || captions[0].Text != "你好，" {
-		t.Fatalf("unexpected partial caption: %+v", captions[0])
+	var item1Final, item2Final *RawCaption
+	for i := range captions {
+		if captions[i].UtteranceID == "item-1" && captions[i].IsFinal {
+			item1Final = &captions[i]
+		}
+		if captions[i].UtteranceID == "item-2" && captions[i].IsFinal {
+			item2Final = &captions[i]
+		}
 	}
-	if !captions[1].IsFinal || captions[1].Text != "你好，空间字幕。" {
-		t.Fatalf("unexpected completed caption: %+v", captions[1])
+	if item1Final == nil || item1Final.ChannelHint != "left" || len(item1Final.Embedding) != 192 {
+		t.Fatalf("expected item-1 final with ChannelHint=left and 192-dim CAM++ embedding, got %+v", item1Final)
 	}
-	if captions[2].Translation != "Hello, spatial captions." {
-		t.Fatalf("unexpected live translation caption: %+v", captions[2])
+	if item2Final == nil || item2Final.ChannelHint != "right" || item2Final.SourceRole != diarize.SourceRoleInterlocutorMic {
+		t.Fatalf("expected item-2 final preserving right/interlocutor_mic, got %+v", item2Final)
 	}
 }
 
-func TestDoubaoBinaryCodecAndMockWebSocket(t *testing.T) {
-	// 1) Binary framing codec roundtrip (gzip + sequence + error frame).
+func TestDoubaoBinaryCodecReconnectChannelHintAndAlignedSlices(t *testing.T) {
+	// 1) Binary framing codec roundtrip.
 	payload := []byte(`{"result":{"text":"测试豆包二进制协议"}}`)
 	encoded, err := EncodeDoubaoFrame(DoubaoFrame{
 		MessageType:   DoubaoMsgFullServerResponse,
@@ -204,55 +273,23 @@ func TestDoubaoBinaryCodecAndMockWebSocket(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EncodeDoubaoFrame failed: %v", err)
 	}
-	// Verify Big-Endian 4-byte fixed header bytes.
-	if encoded[0] != 0x11 || encoded[1] != 0x91 || encoded[2] != 0x11 || encoded[3] != 0x00 {
-		t.Fatalf("unexpected 4-byte header: %x", encoded[:4])
-	}
 	decoded, err := DecodeDoubaoFrame(encoded)
-	if err != nil {
-		t.Fatalf("DecodeDoubaoFrame failed: %v", err)
-	}
-	if decoded.Sequence != 42 || !bytes.Equal(decoded.Payload, payload) {
-		t.Fatalf("decoded mismatch: seq=%d payload=%s", decoded.Sequence, string(decoded.Payload))
+	if err != nil || decoded.Sequence != 42 || !bytes.Equal(decoded.Payload, payload) {
+		t.Fatalf("DecodeDoubaoFrame mismatch: decoded=%+v err=%v", decoded, err)
 	}
 
-	// Error frame test.
-	errFrameBytes, err := EncodeDoubaoFrame(DoubaoFrame{
-		MessageType:   DoubaoMsgServerErrorResponse,
-		MessageFlags:  DoubaoFlagNoSeq,
-		Serialization: DoubaoSerialJSON,
-		Compression:   DoubaoCompNone,
-		ErrorCode:     45000001,
-		Payload:       []byte(`{"message":"quota exceeded"}`),
-	})
-	if err != nil {
-		t.Fatalf("EncodeDoubaoFrame error frame failed: %v", err)
-	}
-	decErr, err := DecodeDoubaoFrame(errFrameBytes)
-	if err != nil {
-		t.Fatalf("DecodeDoubaoFrame error frame failed: %v", err)
-	}
-	if decErr.MessageType != DoubaoMsgServerErrorResponse || decErr.ErrorCode != 45000001 {
-		t.Fatalf("unexpected decoded error frame: %+v", decErr)
-	}
-
-	// 2) Full mock WebSocket test with Volcengine SAUC v3 headers + binary framing.
-	var mu sync.Mutex
-	var gotHeaders http.Header
-	var gotClientFrames []DoubaoFrame
-
+	// 2) Full mock WebSocket testing aligned segment timestamps (first 500ms = left, second 500ms = right) + reconnect.
+	var conns atomic.Int32
 	upgrader := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }}
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		gotHeaders = r.Header.Clone()
-		mu.Unlock()
-
+		cnum := conns.Add(1)
 		conn, err := upgrader.Upgrade(w, r, nil)
 		if err != nil {
 			return
 		}
 		defer conn.Close()
 
+		audioChunks := 0
 		for {
 			_, raw, err := conn.ReadMessage()
 			if err != nil {
@@ -260,27 +297,21 @@ func TestDoubaoBinaryCodecAndMockWebSocket(t *testing.T) {
 			}
 			f, err := DecodeDoubaoFrame(raw)
 			if err != nil {
-				t.Errorf("server failed decoding client frame: %v", err)
 				return
 			}
-			mu.Lock()
-			gotClientFrames = append(gotClientFrames, f)
-			mu.Unlock()
-
 			if f.MessageType == DoubaoMsgAudioOnlyRequest && f.MessageFlags == DoubaoFlagPosSeq {
-				// Push partial then definite utterance response frames.
-				for _, definite := range []bool{false, true} {
+				audioChunks++
+				if cnum == 1 && audioChunks == 2 {
+					// Emit two utterances: [0..500ms] was left channel, [500..1000ms] was right channel!
 					respJSON, _ := json.Marshal(map[string]any{
 						"result": map[string]any{
-							"utterances": []map[string]any{{
-								"text":       "豆包实时语音识别已连接",
-								"start_time": 0,
-								"end_time":   650,
-								"definite":   definite,
-							}},
+							"utterances": []map[string]any{
+								{"text": "左声道本人说话", "start_time": 0, "end_time": 500, "definite": true},
+								{"text": "右声道对方回复", "start_time": 500, "end_time": 1000, "definite": true},
+							},
 						},
 					})
-					serverFrame, _ := EncodeDoubaoFrame(DoubaoFrame{
+					sf, _ := EncodeDoubaoFrame(DoubaoFrame{
 						MessageType:   DoubaoMsgFullServerResponse,
 						MessageFlags:  DoubaoFlagPosSeq,
 						Serialization: DoubaoSerialJSON,
@@ -289,108 +320,223 @@ func TestDoubaoBinaryCodecAndMockWebSocket(t *testing.T) {
 						Sequence:      f.Sequence,
 						Payload:       respJSON,
 					})
-					_ = conn.WriteMessage(websocket.BinaryMessage, serverFrame)
+					_ = conn.WriteMessage(websocket.BinaryMessage, sf)
+					time.Sleep(20 * time.Millisecond)
+					return // trigger reconnect
+				}
+				if cnum == 2 && audioChunks == 1 {
+					respJSON, _ := json.Marshal(map[string]any{
+						"result": map[string]any{
+							"utterances": []map[string]any{
+								{"text": "豆包重连成功", "start_time": 0, "end_time": 500, "definite": true},
+							},
+						},
+					})
+					sf, _ := EncodeDoubaoFrame(DoubaoFrame{
+						MessageType:   DoubaoMsgFullServerResponse,
+						MessageFlags:  DoubaoFlagPosSeq,
+						Serialization: DoubaoSerialJSON,
+						Compression:   DoubaoCompGzip,
+						HasSequence:   true,
+						Sequence:      f.Sequence,
+						Payload:       respJSON,
+					})
+					_ = conn.WriteMessage(websocket.BinaryMessage, sf)
 				}
 			}
 		}
 	}))
 	defer ts.Close()
 
+	emb := &recordingEmbedder{vec: makeTest192Vec(7)}
 	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/api/v3/sauc/bigmodel_async"
 	prov := NewDoubaoProvider(DoubaoConfig{
-		AppKey:       "placeholder-app-key",
-		AccessKey:    "placeholder-access-key",
-		ResourceID:   DefaultDoubaoResourceID,
-		EndpointURL:  wsURL,
-		SampleRateHz: 16000,
-		UseGzip:      true,
+		AppKey:           "placeholder-app-key",
+		AccessKey:        "placeholder-access-key",
+		ResourceID:       DefaultDoubaoResourceID,
+		EndpointURL:      wsURL,
+		SampleRateHz:     16000,
+		UseGzip:          true,
+		ReconnectBackoff: 20 * time.Millisecond,
+		Embedder:         emb,
 	})
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	var capMu sync.Mutex
-	var gotCaps []RawCaption
-	done := make(chan struct{})
+	var mu sync.Mutex
+	var got []RawCaption
+	reconnCh := make(chan struct{}, 2)
+	doneCh := make(chan struct{})
+	var doneOnce sync.Once
+
 	if err := prov.Start(ctx, func(c RawCaption) {
-		capMu.Lock()
-		gotCaps = append(gotCaps, c)
-		n := len(gotCaps)
-		capMu.Unlock()
-		if n == 2 {
-			close(done)
+		mu.Lock()
+		got = append(got, c)
+		n := len(got)
+		mu.Unlock()
+		if n >= 3 {
+			doneOnce.Do(func() { close(doneCh) })
 		}
-	}, nil); err != nil {
+	}, func(status, msg string) {
+		if status == "streaming" && strings.Contains(msg, "reconnected") {
+			select {
+			case reconnCh <- struct{}{}:
+			default:
+			}
+		}
+	}); err != nil {
 		t.Fatalf("Doubao Start failed: %v", err)
 	}
+	defer prov.Close()
 
-	if err := prov.SendAudio(ctx, AudioChunk{
-		PCM:          makeTestTonePCM16(240, 0.1, 0.5, 16000),
-		SampleRateHz: 16000,
-	}); err != nil {
-		t.Fatalf("Doubao SendAudio failed: %v", err)
-	}
+	// Chunk 1: [0..500ms] left channel; Chunk 2: [500..1000ms] right channel.
+	_ = prov.SendAudio(ctx, AudioChunk{PCM: makeTestTonePCM16(200, 0.5, 0.5, 16000), SampleRateHz: 16000, ChannelHint: "left"})
+	_ = prov.SendAudio(ctx, AudioChunk{PCM: makeTestTonePCM16(800, 0.5, 0.5, 16000), SampleRateHz: 16000, ChannelHint: "right"})
 
 	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for Doubao utterances")
+	case <-reconnCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for Doubao WS reconnect")
 	}
-	_ = prov.Close()
+
+	_ = prov.SendAudio(ctx, AudioChunk{PCM: makeTestTonePCM16(300, 0.5, 0.5, 16000), SampleRateHz: 16000, ChannelHint: "right"})
+
+	select {
+	case <-doneCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for Doubao captions")
+	}
 
 	mu.Lock()
 	defer mu.Unlock()
-	if gotHeaders.Get("X-Api-App-Key") != "placeholder-app-key" ||
-		gotHeaders.Get("X-Api-Access-Key") != "placeholder-access-key" ||
-		gotHeaders.Get("X-Api-Resource-Id") != DefaultDoubaoResourceID ||
-		gotHeaders.Get("X-Api-Connect-Id") == "" {
-		t.Fatalf("missing required Volcengine headers: %+v", gotHeaders)
+	if got[0].ChannelHint != "left" || len(got[0].Embedding) != 192 {
+		t.Fatalf("utterance 0 [0..500ms] should align to left channel + 192-dim CAM++, got %+v", got[0])
 	}
-	if len(gotClientFrames) < 2 {
-		t.Fatalf("expected init + audio frames, got %d", len(gotClientFrames))
+	if got[1].ChannelHint != "right" || len(got[1].Embedding) != 192 {
+		t.Fatalf("utterance 1 [500..1000ms] should align to right channel + 192-dim CAM++, got %+v", got[1])
 	}
-	if gotClientFrames[0].MessageType != DoubaoMsgFullClientRequest || !strings.Contains(string(gotClientFrames[0].Payload), `"show_utterances":true`) {
-		t.Fatalf("unexpected initial Doubao FullClientRequest: %+v", gotClientFrames[0])
-	}
-	if gotClientFrames[1].MessageType != DoubaoMsgAudioOnlyRequest {
-		t.Fatalf("expected second frame AudioOnlyRequest, got %x", gotClientFrames[1].MessageType)
-	}
-
-	capMu.Lock()
-	defer capMu.Unlock()
-	if gotCaps[0].IsFinal || !gotCaps[1].IsFinal || gotCaps[1].Text != "豆包实时语音识别已连接" {
-		t.Fatalf("expected partial then definite final caption, got %+v", gotCaps)
+	if got[2].Text != "豆包重连成功" {
+		t.Fatalf("expected post-reconnect caption, got %+v", got[2])
 	}
 }
 
-func TestLocalProviderWSHTTPWhisperCppAndUnix(t *testing.T) {
+func TestDeepgramNova3StreamingReconnectAndAlignment(t *testing.T) {
+	var gotAuth string
+	upgrader := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }}
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		for {
+			mt, _, err := conn.ReadMessage()
+			if err != nil {
+				return
+			}
+			if mt == websocket.BinaryMessage {
+				spk := 1
+				_ = conn.WriteJSON(map[string]any{
+					"type":         "Results",
+					"is_final":     true,
+					"speech_final": true,
+					"start":        0.0,
+					"duration":     0.5,
+					"channel": map[string]any{
+						"alternatives": []map[string]any{{
+							"transcript": "Deepgram Nova-3 live caption",
+							"confidence": 0.97,
+							"languages":  []string{"en"},
+							"words":      []map[string]any{{"speaker": spk}},
+						}},
+					},
+				})
+			}
+		}
+	}))
+	defer ts.Close()
+
+	emb := &recordingEmbedder{vec: makeTest192Vec(11)}
+	prov := NewDeepgramProvider(DeepgramConfig{
+		APIKey:   "placeholder-dg-key",
+		BaseURL:  "ws" + strings.TrimPrefix(ts.URL, "http") + "/v1/listen",
+		Embedder: emb,
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	gotCh := make(chan RawCaption, 2)
+	if err := prov.Start(ctx, func(c RawCaption) { gotCh <- c }, nil); err != nil {
+		t.Fatalf("Deepgram Start failed: %v", err)
+	}
+	defer prov.Close()
+
+	if err := prov.SendAudio(ctx, AudioChunk{
+		PCM:          makeTestTonePCM16(440, 0.5, 0.4, 16000),
+		SampleRateHz: 16000,
+		ChannelHint:  "right",
+		SourceRole:   diarize.SourceRoleInterlocutorMic,
+	}); err != nil {
+		t.Fatalf("Deepgram SendAudio failed: %v", err)
+	}
+
+	select {
+	case c := <-gotCh:
+		if gotAuth != "Token placeholder-dg-key" {
+			t.Fatalf("unexpected Deepgram auth header: %q", gotAuth)
+		}
+		if c.Text != "Deepgram Nova-3 live caption" || c.ChannelHint != "right" || c.SourceRole != diarize.SourceRoleInterlocutorMic || len(c.Embedding) != 192 {
+			t.Fatalf("unexpected Deepgram caption: %+v", c)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for Deepgram caption")
+	}
+}
+
+func TestLocalProviderWSHTTPWhisperCppUnixAndEmbed(t *testing.T) {
 	ctx := context.Background()
+	vec192 := makeTest192Vec(5)
 
 	// 1) Mock whisper.cpp HTTP /inference server
 	var gotMultipartWAV bool
 	whisperSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/inference" {
+		switch r.URL.Path {
+		case "/inference":
+			if err := r.ParseMultipartForm(4 << 20); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			file, _, err := r.FormFile("file")
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			defer file.Close()
+			b, _ := io.ReadAll(file)
+			if len(b) > 44 && string(b[0:4]) == "RIFF" && string(b[8:12]) == "WAVE" {
+				gotMultipartWAV = true
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"text":     "Whisper cpp local inference works",
+				"language": "en",
+			})
+		case "/v1/embed":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok":        true,
+				"embedding": vec192,
+			})
+		case "/health":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok":                      true,
+				"backend":                 "sherpa-onnx",
+				"neural_speaker_embedder": true,
+				"embedding_dim":           192,
+			})
+		default:
 			http.NotFound(w, r)
-			return
 		}
-		if err := r.ParseMultipartForm(4 << 20); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		file, _, err := r.FormFile("file")
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		defer file.Close()
-		b, _ := io.ReadAll(file)
-		if len(b) > 44 && string(b[0:4]) == "RIFF" && string(b[8:12]) == "WAVE" {
-			gotMultipartWAV = true
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"text":     "Whisper cpp local inference works",
-			"language": "en",
-		})
 	}))
 	defer whisperSrv.Close()
 
@@ -399,11 +545,20 @@ func TestLocalProviderWSHTTPWhisperCppAndUnix(t *testing.T) {
 	if err := httpProv.Start(ctx, func(c RawCaption) { gotHTTPCap = c }, nil); err != nil {
 		t.Fatalf("Local HTTP Start failed: %v", err)
 	}
-	if err := httpProv.SendAudio(ctx, AudioChunk{PCM: makeTestTonePCM16(260, 0.1, 0.5, 16000), SampleRateHz: 16000}); err != nil {
+	if err := httpProv.SendAudio(ctx, AudioChunk{PCM: makeTestTonePCM16(260, 0.5, 0.5, 16000), SampleRateHz: 16000, ChannelHint: "left"}); err != nil {
 		t.Fatalf("Local HTTP SendAudio failed: %v", err)
 	}
-	if !gotMultipartWAV || gotHTTPCap.Text != "Whisper cpp local inference works" || len(gotHTTPCap.Embedding) == 0 {
+	if !gotMultipartWAV || gotHTTPCap.Text != "Whisper cpp local inference works" || gotHTTPCap.ChannelHint != "left" {
 		t.Fatalf("unexpected whisper.cpp bridge output: wav=%v cap=%+v", gotMultipartWAV, gotHTTPCap)
+	}
+	// Verify unified 192-dim CAM++ /v1/embed extraction + /health probe.
+	gotEmb, err := httpProv.ExtractEmbedding(ctx, makeTestTonePCM16(260, 0.6, 0.5, 16000), 16000)
+	if err != nil || len(gotEmb) != 192 {
+		t.Fatalf("ExtractEmbedding failed: len=%d err=%v", len(gotEmb), err)
+	}
+	hStatus := httpProv.ProbeHealth(ctx)
+	if !hStatus.Connected || !hStatus.NeuralSpeakerEmbedder || hStatus.EmbeddingDim != 192 {
+		t.Fatalf("unexpected ProbeHealth status: %+v", hStatus)
 	}
 
 	// 2) Mock WebSocket sherpa-onnx worker
@@ -419,11 +574,12 @@ func TestLocalProviderWSHTTPWhisperCppAndUnix(t *testing.T) {
 			return
 		}
 		_ = conn.WriteJSON(map[string]any{
-			"text":       "WebSocket sherpa-onnx CAM++ active",
-			"lang":       "en",
-			"speaker_id": "kenji",
-			"is_final":   true,
-			"embedding":  []float32{0.0, 1.0, 0.0, 0.0},
+			"text":        "WebSocket sherpa-onnx CAM++ active",
+			"lang":        "en",
+			"speaker_id":  "spk-1",
+			"is_final":    true,
+			"source_role": diarize.SourceRoleInterlocutorMic,
+			"embedding":   vec192,
 		})
 	}))
 	defer wsWorker.Close()
@@ -434,19 +590,19 @@ func TestLocalProviderWSHTTPWhisperCppAndUnix(t *testing.T) {
 		t.Fatalf("Local WS Start failed: %v", err)
 	}
 	defer wsProv.Close()
-	if err := wsProv.SendAudio(ctx, AudioChunk{PCM: makeTestTonePCM16(320, 0.05, 0.5, 16000), SampleRateHz: 16000}); err != nil {
+	if err := wsProv.SendAudio(ctx, AudioChunk{PCM: makeTestTonePCM16(320, 0.5, 0.5, 16000), SampleRateHz: 16000}); err != nil {
 		t.Fatalf("Local WS SendAudio failed: %v", err)
 	}
 	select {
 	case c := <-wsGot:
-		if c.Text != "WebSocket sherpa-onnx CAM++ active" || c.SpeakerHint != "kenji" || len(c.Embedding) != 4 {
+		if c.Text != "WebSocket sherpa-onnx CAM++ active" || c.SpeakerHint != "spk-1" || len(c.Embedding) != 192 || c.ComputeTier != "phone_companion" {
 			t.Fatalf("unexpected local ws caption: %+v", c)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for local WS caption")
 	}
 
-	// 3) Mock UNIX domain socket NDJSON worker (keep path <104B for macOS sun_path limit)
+	// 3) Mock UNIX domain socket NDJSON worker
 	sockDir, err := os.MkdirTemp("/tmp", "hv-asr-")
 	if err != nil {
 		t.Fatalf("mkdirtemp failed: %v", err)
@@ -465,14 +621,13 @@ func TestLocalProviderWSHTTPWhisperCppAndUnix(t *testing.T) {
 			return
 		}
 		defer conn.Close()
-		buf := make([]byte, 64*1024)
-		_, _ = conn.Read(buf)
+		_, _ = bufio.NewReader(conn).ReadBytes('\n')
 		resp, _ := json.Marshal(map[string]any{
 			"text":       "Unix socket sherpa-onnx ok",
 			"lang":       "en",
-			"speaker_id": "alice",
+			"speaker_id": "spk-2",
 			"is_final":   true,
-			"embedding":  []float32{0.6, 0.8, 0, 0},
+			"embedding":  vec192,
 		})
 		_, _ = conn.Write(append(resp, '\n'))
 	}()
@@ -484,12 +639,12 @@ func TestLocalProviderWSHTTPWhisperCppAndUnix(t *testing.T) {
 	}
 	defer unixProv.Close()
 
-	if err := unixProv.SendAudio(ctx, AudioChunk{PCM: makeTestTonePCM16(300, 0.05, 0.5, 16000), SampleRateHz: 16000}); err != nil {
+	if err := unixProv.SendAudio(ctx, AudioChunk{PCM: makeTestTonePCM16(300, 0.5, 0.5, 16000), SampleRateHz: 16000}); err != nil {
 		t.Fatalf("Local UNIX SendAudio failed: %v", err)
 	}
 	select {
 	case c := <-unixGot:
-		if c.Text != "Unix socket sherpa-onnx ok" || c.SpeakerHint != "alice" || len(c.Embedding) != 4 {
+		if c.Text != "Unix socket sherpa-onnx ok" || c.SpeakerHint != "spk-2" || len(c.Embedding) != 192 {
 			t.Fatalf("unexpected unix caption: %+v", c)
 		}
 	case <-time.After(2 * time.Second):

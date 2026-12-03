@@ -9,10 +9,24 @@ import (
 	"github.com/Boulea7/holovoice-xr/engine/internal/diarize"
 )
 
+func testUnit192(axis int) []float32 {
+	v := make([]float32, diarize.CAMPlusPlusEmbeddingDim)
+	v[axis%diarize.CAMPlusPlusEmbeddingDim] = 1.0
+	return v
+}
+
 func TestHubPartialToFinalFanoutAndReattribution(t *testing.T) {
 	reg := diarize.NewRegistry(diarize.DefaultOptions())
-	reg.SeedDemoSpeakers()
-	h := New(reg, "demo")
+	_, err := reg.Enroll(diarize.EnrollRequest{
+		SpeakerID: "spk-1",
+		Name:      "Speaker 1",
+		Role:      diarize.RoleInterlocutor,
+		Embedding: testUnit192(1),
+	})
+	if err != nil {
+		t.Fatalf("Enroll failed: %v", err)
+	}
+	h := New(reg, "local")
 
 	ch1, unsub1 := h.Subscribe(16)
 	defer unsub1()
@@ -22,8 +36,8 @@ func TestHubPartialToFinalFanoutAndReattribution(t *testing.T) {
 	start := int64(1700000000000)
 	partial := h.PublishCaption(CaptionSegment{
 		UtteranceID: "utt-1",
-		SpeakerID:   "alice",
-		SpeakerName: "Alice",
+		SpeakerID:   "spk-1",
+		SpeakerName: "Speaker 1",
 		IsSelf:      false,
 		Text:        "Hello spatial",
 		Lang:        "en",
@@ -35,8 +49,8 @@ func TestHubPartialToFinalFanoutAndReattribution(t *testing.T) {
 
 	final := h.PublishCaption(CaptionSegment{
 		UtteranceID: "utt-1",
-		SpeakerID:   "alice",
-		SpeakerName: "Alice",
+		SpeakerID:   "spk-1",
+		SpeakerName: "Speaker 1",
 		IsSelf:      false,
 		Text:        "Hello spatial captions!",
 		Translation: "你好，空间字幕！",
@@ -79,18 +93,18 @@ func TestHubPartialToFinalFanoutAndReattribution(t *testing.T) {
 	}
 
 	// Rename/merge speaker metadata propagates across stored segments.
-	newName := "Alice Wu"
-	sp, err := reg.Update("alice", diarize.UpdateSpeakerRequest{Name: &newName})
+	newName := "Zhang San"
+	sp, err := reg.Update("spk-1", diarize.UpdateSpeakerRequest{Name: &newName})
 	if err != nil {
 		t.Fatalf("Update failed: %v", err)
 	}
-	if count := h.SyncSpeakerMetadata("alice", sp); count != 1 {
+	if count := h.SyncSpeakerMetadata("spk-1", sp); count != 1 {
 		t.Fatalf("expected 1 updated segment, got %d", count)
 	}
 
 	// Search transcript by query and self filter.
 	found := h.SearchTranscript(TranscriptFilter{Query: "空间字幕"})
-	if len(found) != 1 || found[0].SpeakerName != "Alice Wu" {
+	if len(found) != 1 || found[0].SpeakerName != "Zhang San" {
 		t.Fatalf("unexpected search results: %+v", found)
 	}
 	onlySelf := true
@@ -105,8 +119,8 @@ func TestTranscriptExports(t *testing.T) {
 		{
 			ID:          "seg-1",
 			UtteranceID: "utt-1",
-			SpeakerID:   "alice",
-			SpeakerName: "Alice",
+			SpeakerID:   "spk-1",
+			SpeakerName: "Zhang San",
 			Text:        "Welcome to HoloVoice XR.",
 			Translation: "欢迎使用 HoloVoice XR。",
 			Lang:        "en",
@@ -130,7 +144,7 @@ func TestTranscriptExports(t *testing.T) {
 	}
 
 	srt := ExportSRT(segs)
-	if !strings.Contains(srt, "00:00:00,000 --> 00:00:02,300") || !strings.Contains(srt, "Alice: Welcome to HoloVoice XR.") || !strings.Contains(srt, "欢迎使用 HoloVoice XR。") {
+	if !strings.Contains(srt, "00:00:00,000 --> 00:00:02,300") || !strings.Contains(srt, "Zhang San: Welcome to HoloVoice XR.") || !strings.Contains(srt, "欢迎使用 HoloVoice XR。") {
 		t.Fatalf("unexpected SRT output:\n%s", srt)
 	}
 

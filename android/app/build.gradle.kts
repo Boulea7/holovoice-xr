@@ -17,7 +17,7 @@ android {
         versionName = "0.1.0"
 
         ndk {
-            abiFilters += "arm64-v8a"
+            abiFilters += listOf("arm64-v8a")
         }
 
         androidResources {
@@ -75,6 +75,12 @@ android {
         }
     }
 
+    testOptions {
+        unitTests {
+            isReturnDefaultValues = true
+        }
+    }
+
     lint {
         abortOnError = true
         warningsAsErrors = false
@@ -84,6 +90,9 @@ android {
 }
 
 dependencies {
+    // Snapdragon 8 Elite / Android 16 SIGILL (#3490) fixed static ORT >=1.24.4 AAR (16 KB ELF aligned)
+    implementation(files("libs/sherpa-onnx-static-link-onnxruntime-2.0.3.aar"))
+
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.annotation)

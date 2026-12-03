@@ -13,6 +13,7 @@ import (
 	"mime/multipart"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -24,20 +25,33 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-const DefaultLocalASRURL = "ws://127.0.0.1:9489/ws/asr"
+const (
+	DefaultLocalASRURL        = "ws://127.0.0.1:9489/ws/asr"
+	DefaultLocalASRHTTPHealth = "http://127.0.0.1:9489/health"
+	DefaultLocalSetupGuide    = "Download models into ~/.cache/holovoice-models/ (SenseVoice/Zipformer + Silero/TEN VAD + 3dspeaker CAM++) and run: python3 engine/local_asr/worker.py --backend auto --model-dir ~/.cache/holovoice-models --http-port 9489 --ws-port 9490 (or set LOCAL_ASR_URL)"
+)
+
+// LocalWorkerStatus captures live readiness details from the local Python ASR/CAM++ worker.
+type LocalWorkerStatus struct {
+	URL                   string `json:"url"`
+	Connected             bool   `json:"connected"`
+	Backend               string `json:"backend,omitempty"`
+	NeuralSpeakerEmbedder bool   `json:"neural_speaker_embedder"`
+	EmbeddingDim          int    `json:"embedding_dim"`
+	VADModel              string `json:"vad_model,omitempty"`
+	SetupGuide            string `json:"setup_guide,omitempty"`
+	Error                 string `json:"error,omitempty"`
+}
 
 // LocalASRConfig configures the local open-source small-model worker bridge.
-// Supports:
-//   - WebSocket: ws://127.0.0.1:9489/ws/asr (engine/local_asr/worker.py sherpa-onnx / faster-whisper)
-//   - UNIX socket: unix:///tmp/holovoice-local-asr.sock (NDJSON streaming)
-//   - HTTP JSON: http://127.0.0.1:9489/v1/transcribe (worker.py HTTP mode)
-//   - whisper.cpp HTTP server: http://127.0.0.1:8080/inference (multipart WAV upload)
 type LocalASRConfig struct {
-	EndpointURL  string
-	SampleRateHz int
-	Language     string
-	HTTPClient   *http.Client
-	Dialer       *websocket.Dialer
+	EndpointURL      string
+	HTTPBaseURL      string // Optional explicit HTTP base for /health & /v1/embed when EndpointURL uses a separate WS port
+	SampleRateHz     int
+	Language         string
+	ReconnectBackoff time.Duration
+	HTTPClient       *http.Client
+	Dialer           *websocket.Dialer
 }
 
 // LocalASRConfigFromEnv builds LocalASRConfig from LOCAL_ASR_URL or defaults.
@@ -49,9 +63,12 @@ func LocalASRConfigFromEnv(overrideURL string) LocalASRConfig {
 	if ep == "" {
 		ep = DefaultLocalASRURL
 	}
+	httpBase := strings.TrimSpace(os.Getenv("LOCAL_ASR_HTTP_URL"))
 	return LocalASRConfig{
-		EndpointURL:  ep,
-		SampleRateHz: 16000,
+		EndpointURL:      ep,
+		HTTPBaseURL:      httpBase,
+		SampleRateHz:     16000,
+		ReconnectBackoff: 1 * time.Second,
 	}
 }
 
@@ -69,22 +86,28 @@ type localWorkerResponse struct {
 	IsSelf      *bool     `json:"is_self"`
 	Embedding   []float32 `json:"embedding"`
 	EnergyDB    float64   `json:"energy_db"`
+	ChannelHint string    `json:"channel_hint"`
+	SourceRole  string    `json:"source_role"`
+	DurationMs  int       `json:"duration_ms"`
 	StartMs     int64     `json:"start_ms"`
 	EndMs       int64     `json:"end_ms"`
 }
 
-// LocalProvider bridges Go holovoice-daemon to engine/local_asr (sherpa-onnx / faster-whisper / whisper.cpp)
-// over local WebSocket, UNIX domain socket, or HTTP.
+// LocalProvider bridges Go holovoice-daemon to engine/local_asr (sherpa-onnx / faster-whisper / mlx-whisper / whisper.cpp)
+// over local WebSocket, UNIX domain socket, or HTTP with automatic background reconnect and unified 192-dim CAM++ embedding extraction.
 type LocalProvider struct {
-	mu      sync.Mutex
-	writeMu sync.Mutex
-	cfg     LocalASRConfig
-	emit    EmitFunc
-	wsConn  *websocket.Conn
-	unix    net.Conn
-	cancel  context.CancelFunc
-	doneCh  chan struct{}
-	seq     atomic.Uint64
+	mu          sync.Mutex
+	writeMu     sync.Mutex
+	cfg         LocalASRConfig
+	emit        EmitFunc
+	onStatus    StatusFunc
+	wsConn      *websocket.Conn
+	unix        net.Conn
+	connected   atomic.Bool
+	lastErr     string
+	cancel      context.CancelFunc
+	doneCh      chan struct{}
+	seq         atomic.Uint64
 }
 
 // NewLocalProvider creates a LocalProvider for the given endpoint URL.
@@ -95,6 +118,9 @@ func NewLocalProvider(cfg LocalASRConfig) *LocalProvider {
 	if cfg.SampleRateHz <= 0 {
 		cfg.SampleRateHz = 16000
 	}
+	if cfg.ReconnectBackoff <= 0 {
+		cfg.ReconnectBackoff = 1 * time.Second
+	}
 	if cfg.HTTPClient == nil {
 		cfg.HTTPClient = &http.Client{Timeout: 10 * time.Second}
 	}
@@ -103,17 +129,28 @@ func NewLocalProvider(cfg LocalASRConfig) *LocalProvider {
 
 func (p *LocalProvider) Name() string { return "local" }
 
+// SupportsMultiChannel reports that LocalProvider isolates per-channel VAD/ASR streams (left/right/interlocutor_mic).
+func (p *LocalProvider) SupportsMultiChannel() bool { return true }
+
 func (p *LocalProvider) Ready() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return strings.TrimSpace(p.cfg.EndpointURL) != ""
 }
 
+// IsConnected reports whether the local ASR transport is actively connected (or HTTP reachable).
+func (p *LocalProvider) IsConnected() bool {
+	return p.connected.Load()
+}
+
 // Start establishes the configured transport (WS, UNIX socket, or stateless HTTP bridge).
+// If the local worker is not running yet, WS/UNIX modes enter waiting_worker cleanly with
+// an explicit setup guide and auto-reconnect in the background instead of crashing the daemon.
 func (p *LocalProvider) Start(ctx context.Context, emit EmitFunc, onStatus StatusFunc) error {
 	p.mu.Lock()
 	ep := p.cfg.EndpointURL
 	p.emit = emit
+	p.onStatus = onStatus
 	p.mu.Unlock()
 
 	switch {
@@ -122,6 +159,7 @@ func (p *LocalProvider) Start(ctx context.Context, emit EmitFunc, onStatus Statu
 	case strings.HasPrefix(ep, "unix://"):
 		return p.startUnix(ctx, strings.TrimPrefix(ep, "unix://"), emit, onStatus)
 	case strings.HasPrefix(ep, "http://") || strings.HasPrefix(ep, "https://"):
+		p.connected.Store(true)
 		if onStatus != nil {
 			onStatus("streaming", fmt.Sprintf("Local ASR HTTP bridge ready (%s)", ep))
 		}
@@ -135,53 +173,110 @@ func (p *LocalProvider) startWS(ctx context.Context, ep string, emit EmitFunc, o
 	p.mu.Lock()
 	dialer := p.cfg.Dialer
 	if dialer == nil {
-		dialer = websocket.DefaultDialer
+		dialer = &websocket.Dialer{HandshakeTimeout: 2 * time.Second}
 	}
+	baseBackoff := p.cfg.ReconnectBackoff
 	p.mu.Unlock()
-
-	if onStatus != nil {
-		onStatus("connecting", fmt.Sprintf("Connecting to local ASR worker at %s", ep))
-	}
-	conn, _, err := dialer.DialContext(ctx, ep, nil)
-	if err != nil {
-		if onStatus != nil {
-			onStatus("error", fmt.Sprintf("Local ASR WS unreachable (%s): %v", ep, err))
-		}
-		return fmt.Errorf("local asr ws dial: %w", err)
-	}
 
 	runCtx, cancel := context.WithCancel(ctx)
 	doneCh := make(chan struct{})
+
+	// Try an immediate first dial so active workers are ready synchronously (important for tests & fast startup).
+	dialCtx, dialCancel := context.WithTimeout(runCtx, 2*time.Second)
+	conn, _, err := dialer.DialContext(dialCtx, ep, nil)
+	dialCancel()
+
 	p.mu.Lock()
-	p.wsConn = conn
 	p.cancel = cancel
 	p.doneCh = doneCh
+	if err == nil {
+		p.wsConn = conn
+		p.lastErr = ""
+		p.connected.Store(true)
+	} else {
+		p.lastErr = err.Error()
+		p.connected.Store(false)
+	}
 	p.mu.Unlock()
 
-	if onStatus != nil {
-		onStatus("streaming", "Local sherpa-onnx / whisper WS worker active")
+	if err == nil {
+		if onStatus != nil {
+			onStatus("streaming", fmt.Sprintf("Local ASR worker connected (%s)", ep))
+		}
+	} else if onStatus != nil {
+		onStatus("waiting_worker", fmt.Sprintf("Local ASR worker not reachable at %s; auto-reconnecting. %s", ep, DefaultLocalSetupGuide))
 	}
 
 	go func() {
 		defer func() {
-			_ = conn.Close()
+			p.mu.Lock()
+			c := p.wsConn
+			p.wsConn = nil
+			p.mu.Unlock()
+			p.connected.Store(false)
+			if c != nil {
+				_ = c.Close()
+			}
 			close(doneCh)
 		}()
+
+		backoff := baseBackoff
+		current := conn
 		for {
-			select {
-			case <-runCtx.Done():
+			if runCtx.Err() != nil {
 				return
-			default:
 			}
-			_, raw, err := conn.ReadMessage()
-			if err != nil {
-				if runCtx.Err() == nil && onStatus != nil {
-					onStatus("error", fmt.Sprintf("Local ASR WS closed: %v", err))
+			if current == nil {
+				select {
+				case <-runCtx.Done():
+					return
+				case <-time.After(backoff):
 				}
-				return
+				dCtx, dCancel := context.WithTimeout(runCtx, 3*time.Second)
+				nextConn, _, dialErr := dialer.DialContext(dCtx, ep, nil)
+				dCancel()
+				if dialErr != nil {
+					p.mu.Lock()
+					p.lastErr = dialErr.Error()
+					p.mu.Unlock()
+					backoff = minDuration(backoff*2, 8*time.Second)
+					continue
+				}
+				current = nextConn
+				backoff = baseBackoff
+				p.mu.Lock()
+				p.wsConn = current
+				p.lastErr = ""
+				p.mu.Unlock()
+				p.connected.Store(true)
+				if onStatus != nil {
+					onStatus("streaming", fmt.Sprintf("Local ASR worker connected (%s)", ep))
+				}
 			}
-			if c, ok := p.decodeWorkerCaption(raw, 0); ok {
-				emit(c)
+
+			for {
+				if runCtx.Err() != nil {
+					return
+				}
+				_, raw, readErr := current.ReadMessage()
+				if readErr != nil {
+					_ = current.Close()
+					current = nil
+					p.mu.Lock()
+					if p.wsConn != nil {
+						p.wsConn = nil
+					}
+					p.lastErr = readErr.Error()
+					p.mu.Unlock()
+					p.connected.Store(false)
+					if runCtx.Err() == nil && onStatus != nil {
+						onStatus("reconnecting", fmt.Sprintf("Local ASR WS disconnected (%v); reconnecting...", readErr))
+					}
+					break
+				}
+				if c, ok := p.decodeWorkerCaption(raw, 0); ok {
+					emit(c)
+				}
 			}
 		}
 	}()
@@ -189,43 +284,104 @@ func (p *LocalProvider) startWS(ctx context.Context, ep string, emit EmitFunc, o
 }
 
 func (p *LocalProvider) startUnix(ctx context.Context, sockPath string, emit EmitFunc, onStatus StatusFunc) error {
-	if onStatus != nil {
-		onStatus("connecting", fmt.Sprintf("Connecting to local ASR UNIX socket %s", sockPath))
-	}
-	var d net.Dialer
-	conn, err := d.DialContext(ctx, "unix", sockPath)
-	if err != nil {
-		if onStatus != nil {
-			onStatus("error", fmt.Sprintf("Local ASR UNIX dial failed: %v", err))
-		}
-		return fmt.Errorf("local asr unix dial: %w", err)
-	}
+	p.mu.Lock()
+	baseBackoff := p.cfg.ReconnectBackoff
+	p.mu.Unlock()
 
 	runCtx, cancel := context.WithCancel(ctx)
 	doneCh := make(chan struct{})
+
+	var d net.Dialer
+	dCtx, dCancel := context.WithTimeout(runCtx, 2*time.Second)
+	conn, err := d.DialContext(dCtx, "unix", sockPath)
+	dCancel()
+
 	p.mu.Lock()
-	p.unix = conn
 	p.cancel = cancel
 	p.doneCh = doneCh
+	if err == nil {
+		p.unix = conn
+		p.lastErr = ""
+		p.connected.Store(true)
+	} else {
+		p.lastErr = err.Error()
+		p.connected.Store(false)
+	}
 	p.mu.Unlock()
 
-	if onStatus != nil {
-		onStatus("streaming", "Local ASR UNIX worker active")
+	if err == nil {
+		if onStatus != nil {
+			onStatus("streaming", fmt.Sprintf("Local ASR UNIX worker active (%s)", sockPath))
+		}
+	} else if onStatus != nil {
+		onStatus("waiting_worker", fmt.Sprintf("Local ASR UNIX socket %s not ready; auto-reconnecting. %s", sockPath, DefaultLocalSetupGuide))
 	}
 
 	go func() {
 		defer func() {
-			_ = conn.Close()
+			p.mu.Lock()
+			u := p.unix
+			p.unix = nil
+			p.mu.Unlock()
+			p.connected.Store(false)
+			if u != nil {
+				_ = u.Close()
+			}
 			close(doneCh)
 		}()
-		scanner := bufio.NewScanner(conn)
-		scanner.Buffer(make([]byte, 0, 64*1024), 2*1024*1024)
-		for scanner.Scan() {
+
+		backoff := baseBackoff
+		current := conn
+		for {
 			if runCtx.Err() != nil {
 				return
 			}
-			if c, ok := p.decodeWorkerCaption(scanner.Bytes(), 0); ok {
-				emit(c)
+			if current == nil {
+				select {
+				case <-runCtx.Done():
+					return
+				case <-time.After(backoff):
+				}
+				cCtx, cCancel := context.WithTimeout(runCtx, 2*time.Second)
+				nextConn, dialErr := d.DialContext(cCtx, "unix", sockPath)
+				cCancel()
+				if dialErr != nil {
+					p.mu.Lock()
+					p.lastErr = dialErr.Error()
+					p.mu.Unlock()
+					backoff = minDuration(backoff*2, 8*time.Second)
+					continue
+				}
+				current = nextConn
+				backoff = baseBackoff
+				p.mu.Lock()
+				p.unix = current
+				p.lastErr = ""
+				p.mu.Unlock()
+				p.connected.Store(true)
+				if onStatus != nil {
+					onStatus("streaming", fmt.Sprintf("Local ASR UNIX worker active (%s)", sockPath))
+				}
+			}
+
+			scanner := bufio.NewScanner(current)
+			scanner.Buffer(make([]byte, 0, 64*1024), 2*1024*1024)
+			for scanner.Scan() {
+				if runCtx.Err() != nil {
+					return
+				}
+				if c, ok := p.decodeWorkerCaption(scanner.Bytes(), 0); ok {
+					emit(c)
+				}
+			}
+			_ = current.Close()
+			current = nil
+			p.mu.Lock()
+			p.unix = nil
+			p.mu.Unlock()
+			p.connected.Store(false)
+			if runCtx.Err() == nil && onStatus != nil {
+				onStatus("reconnecting", "Local ASR UNIX worker disconnected; reconnecting...")
 			}
 		}
 	}()
@@ -258,6 +414,10 @@ func (p *LocalProvider) SendAudio(ctx context.Context, chunk AudioChunk) error {
 			"pcm_b64":        base64.StdEncoding.EncodeToString(pcm16k),
 			"sample_rate_hz": 16000,
 			"channel_hint":   chunk.ChannelHint,
+			"source_role":    chunk.SourceRole,
+			"speaker_id":     chunk.SpeakerHint,
+			"speaker_name":   chunk.SpeakerName,
+			"stream_id":      chunk.StreamID,
 		}
 		p.writeMu.Lock()
 		err := wsConn.WriteJSON(payload)
@@ -271,6 +431,10 @@ func (p *LocalProvider) SendAudio(ctx context.Context, chunk AudioChunk) error {
 			"pcm_b64":        base64.StdEncoding.EncodeToString(pcm16k),
 			"sample_rate_hz": 16000,
 			"channel_hint":   chunk.ChannelHint,
+			"source_role":    chunk.SourceRole,
+			"speaker_id":     chunk.SpeakerHint,
+			"speaker_name":   chunk.SpeakerName,
+			"stream_id":      chunk.StreamID,
 		})
 		if err != nil {
 			return err
@@ -282,9 +446,195 @@ func (p *LocalProvider) SendAudio(ctx context.Context, chunk AudioChunk) error {
 	}
 
 	if strings.HasPrefix(ep, "http://") || strings.HasPrefix(ep, "https://") {
-		return p.sendHTTP(ctx, client, ep, pcm16k, feats, chunk.ChannelHint, emit)
+		return p.sendHTTP(ctx, client, ep, pcm16k, feats, chunk, emit)
 	}
-	return errors.New("local ASR provider not started")
+	return errors.New("local ASR worker not connected yet")
+}
+
+// ExtractEmbedding implements diarize.EmbeddingExtractor by forwarding real PCM16 audio to
+// the local Python ONNX worker (/v1/embed) to obtain a unified 192-dim CAM++ speaker vector.
+func (p *LocalProvider) ExtractEmbedding(ctx context.Context, pcm []byte, sampleRateHz int) ([]float32, error) {
+	if len(pcm) == 0 {
+		return nil, diarize.ErrEmptyEnrollmentAudio
+	}
+	if sampleRateHz <= 0 {
+		sampleRateHz = 16000
+	}
+	pcm16k := diarize.ResamplePCM16Mono(pcm, sampleRateHz, 16000)
+
+	p.mu.Lock()
+	ep := p.cfg.EndpointURL
+	httpBase := p.cfg.HTTPBaseURL
+	client := p.cfg.HTTPClient
+	p.mu.Unlock()
+
+	if strings.HasPrefix(ep, "unix://") && httpBase == "" {
+		return p.extractEmbeddingUnix(ctx, strings.TrimPrefix(ep, "unix://"), pcm16k)
+	}
+
+	embedURL, err := deriveLocalWorkerURL(ep, httpBase, "/v1/embed")
+	if err != nil {
+		return nil, err
+	}
+	body, err := json.Marshal(map[string]any{
+		"pcm_b64":        base64.StdEncoding.EncodeToString(pcm16k),
+		"sample_rate_hz": 16000,
+	})
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, embedURL, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("local CAM++ worker /v1/embed unreachable (%s): %w", embedURL, err)
+	}
+	defer resp.Body.Close()
+
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("local CAM++ worker /v1/embed HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	var parsed struct {
+		OK        bool      `json:"ok"`
+		Error     string    `json:"error"`
+		Embedding []float32 `json:"embedding"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return nil, fmt.Errorf("decode /v1/embed response: %w", err)
+	}
+	if !parsed.OK && parsed.Error != "" {
+		return nil, errors.New(parsed.Error)
+	}
+	return diarize.ValidateCAMPlusPlusEmbedding(parsed.Embedding)
+}
+
+func (p *LocalProvider) extractEmbeddingUnix(ctx context.Context, sockPath string, pcm16k []byte) ([]float32, error) {
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "unix", sockPath)
+	if err != nil {
+		return nil, fmt.Errorf("dial local CAM++ unix socket: %w", err)
+	}
+	defer conn.Close()
+	if dl, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(dl)
+	} else {
+		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	}
+	line, err := json.Marshal(map[string]any{
+		"type":           "embed",
+		"pcm_b64":        base64.StdEncoding.EncodeToString(pcm16k),
+		"sample_rate_hz": 16000,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if _, err := conn.Write(append(line, '\n')); err != nil {
+		return nil, err
+	}
+	scanner := bufio.NewScanner(conn)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1<<20)
+	if !scanner.Scan() {
+		return nil, errors.New("no response from local CAM++ unix worker")
+	}
+	var parsed struct {
+		OK        bool      `json:"ok"`
+		Error     string    `json:"error"`
+		Embedding []float32 `json:"embedding"`
+	}
+	if err := json.Unmarshal(scanner.Bytes(), &parsed); err != nil {
+		return nil, err
+	}
+	if !parsed.OK && parsed.Error != "" {
+		return nil, errors.New(parsed.Error)
+	}
+	return diarize.ValidateCAMPlusPlusEmbedding(parsed.Embedding)
+}
+
+// ProbeHealth queries the local worker's /health endpoint with a short timeout and returns structured readiness.
+func (p *LocalProvider) ProbeHealth(ctx context.Context) LocalWorkerStatus {
+	p.mu.Lock()
+	ep := p.cfg.EndpointURL
+	httpBase := p.cfg.HTTPBaseURL
+	lastErr := p.lastErr
+	p.mu.Unlock()
+
+	status := LocalWorkerStatus{
+		URL:          ep,
+		Connected:    p.connected.Load(),
+		EmbeddingDim: diarize.CAMPlusPlusEmbeddingDim,
+		SetupGuide:   DefaultLocalSetupGuide,
+		Error:        lastErr,
+	}
+
+	healthURL, err := deriveLocalWorkerURL(ep, httpBase, "/health")
+	if err != nil {
+		return status
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 600*time.Millisecond)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, healthURL, nil)
+	if err != nil {
+		return status
+	}
+	probeClient := &http.Client{Timeout: 600 * time.Millisecond}
+	resp, err := probeClient.Do(req)
+	if err != nil {
+		if status.Error == "" {
+			status.Error = "local worker not running"
+		}
+		return status
+	}
+	defer resp.Body.Close()
+
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
+	if err != nil || resp.StatusCode >= 300 {
+		return status
+	}
+	var h struct {
+		OK                    bool   `json:"ok"`
+		Backend               string `json:"backend"`
+		NeuralSpeakerEmbedder bool   `json:"neural_speaker_embedder"`
+		EmbeddingDim          int    `json:"embedding_dim"`
+		VADModel              string `json:"vad_model"`
+	}
+	if err := json.Unmarshal(raw, &h); err == nil && h.OK {
+		status.Connected = true
+		status.Backend = h.Backend
+		status.NeuralSpeakerEmbedder = h.NeuralSpeakerEmbedder
+		if h.EmbeddingDim > 0 {
+			status.EmbeddingDim = h.EmbeddingDim
+		}
+		status.VADModel = h.VADModel
+		status.Error = ""
+		if status.NeuralSpeakerEmbedder {
+			status.SetupGuide = ""
+		}
+	}
+	return status
+}
+
+func deriveLocalWorkerURL(endpointURL, httpBase, targetPath string) (string, error) {
+	if strings.TrimSpace(httpBase) != "" {
+		return strings.TrimRight(strings.TrimSpace(httpBase), "/") + targetPath, nil
+	}
+	u, err := url.Parse(strings.TrimSpace(endpointURL))
+	if err != nil || u.Host == "" {
+		return "", fmt.Errorf("cannot derive HTTP URL from local ASR endpoint %q", endpointURL)
+	}
+	scheme := "http"
+	if u.Scheme == "https" || u.Scheme == "wss" {
+		scheme = "https"
+	}
+	return fmt.Sprintf("%s://%s%s", scheme, u.Host, targetPath), nil
 }
 
 func (p *LocalProvider) sendHTTP(
@@ -293,7 +643,7 @@ func (p *LocalProvider) sendHTTP(
 	ep string,
 	pcm16k []byte,
 	feats diarize.AudioFeatures,
-	channelHint string,
+	chunk AudioChunk,
 	emit EmitFunc,
 ) error {
 	var req *http.Request
@@ -320,11 +670,14 @@ func (p *LocalProvider) sendHTTP(
 		}
 		req.Header.Set("Content-Type", mw.FormDataContentType())
 	} else {
-		// engine/local_asr/worker.py JSON HTTP API.
 		rawBody, err := json.Marshal(map[string]any{
 			"pcm_b64":        base64.StdEncoding.EncodeToString(pcm16k),
 			"sample_rate_hz": 16000,
-			"channel_hint":   channelHint,
+			"channel_hint":   chunk.ChannelHint,
+			"source_role":    chunk.SourceRole,
+			"speaker_id":     chunk.SpeakerHint,
+			"speaker_name":   chunk.SpeakerName,
+			"stream_id":      chunk.StreamID,
 		})
 		if err != nil {
 			return err
@@ -351,11 +704,20 @@ func (p *LocalProvider) sendHTTP(
 	}
 	if emit != nil {
 		if c, ok := p.decodeWorkerCaption(respBytes, feats.EnergyDB); ok {
-			if len(c.Embedding) == 0 {
-				c.Embedding = feats.Embedding
-			}
 			if c.ChannelHint == "" {
-				c.ChannelHint = channelHint
+				c.ChannelHint = chunk.ChannelHint
+			}
+			if c.SourceRole == "" {
+				c.SourceRole = chunk.SourceRole
+			}
+			if c.SpeakerHint == "" {
+				c.SpeakerHint = chunk.SpeakerHint
+			}
+			if c.SpeakerName == "" {
+				c.SpeakerName = chunk.SpeakerName
+			}
+			if c.DurationMs <= 0 {
+				c.DurationMs = feats.DurationMs
 			}
 			emit(c)
 		}
@@ -404,6 +766,20 @@ func (p *LocalProvider) decodeWorkerCaption(raw []byte, fallbackEnergy float64) 
 	if endMs < startMs {
 		endMs = now
 	}
+	durMs := msg.DurationMs
+	if durMs <= 0 && endMs > startMs {
+		durMs = int(endMs - startMs)
+	}
+	var validEmb []float32
+	if len(msg.Embedding) == diarize.CAMPlusPlusEmbeddingDim {
+		if v, err := diarize.ValidateCAMPlusPlusEmbedding(msg.Embedding); err == nil {
+			validEmb = v
+		}
+	}
+	tier := "local_mac"
+	if strings.EqualFold(msg.SourceRole, diarize.SourceRoleInterlocutorMic) {
+		tier = "phone_companion"
+	}
 	return RawCaption{
 		UtteranceID: uttID,
 		Text:        text,
@@ -414,11 +790,15 @@ func (p *LocalProvider) decodeWorkerCaption(raw []byte, fallbackEnergy float64) 
 		Emotion:     msg.Emotion,
 		StartMs:     startMs,
 		EndMs:       endMs,
+		DurationMs:  durMs,
 		SpeakerHint: msg.SpeakerID,
 		SpeakerName: msg.SpeakerName,
 		IsSelfHint:  msg.IsSelf,
-		Embedding:   msg.Embedding,
+		Embedding:   validEmb,
 		EnergyDB:    energy,
+		ChannelHint: msg.ChannelHint,
+		SourceRole:  msg.SourceRole,
+		ComputeTier: tier,
 	}, true
 }
 
@@ -440,6 +820,7 @@ func (p *LocalProvider) Close() error {
 	p.wsConn = nil
 	p.unix = nil
 	p.mu.Unlock()
+	p.connected.Store(false)
 
 	if cancel != nil {
 		cancel()
@@ -488,4 +869,11 @@ func WrapPCM16AsWAV(pcm []byte, sampleRate, channels int) []byte {
 	binary.LittleEndian.PutUint32(buf[40:44], dataSize)
 	copy(buf[44:], pcm)
 	return buf
+}
+
+func minDuration(a, b time.Duration) time.Duration {
+	if a < b {
+		return a
+	}
+	return b
 }

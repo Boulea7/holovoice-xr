@@ -2,14 +2,18 @@ package diarize
 
 import (
 	"encoding/binary"
+	"errors"
+	"fmt"
 	"math"
 )
 
-const defaultAcousticEmbeddingDim = 32
+var (
+	// ErrInvalidEmbeddingDim is returned when a speaker embedding does not match the unified 192-dim CAM++ space.
+	ErrInvalidEmbeddingDim = errors.New("speaker embedding must be a finite non-zero 192-dim CAM++ vector")
+)
 
-// ExtractPCM16Features computes RMS, dBFS energy, zero-crossing rate, duration,
-// and a normalized 32-band spectral energy voiceprint from 16-bit little-endian mono PCM.
-// This allows deterministic voiceprint enrollment and clustering even without external neural models.
+// ExtractPCM16Features computes RMS, dBFS energy, zero-crossing rate, and duration from
+// 16-bit little-endian mono PCM. Speaker embeddings strictly come from the 192-dim CAM++ ONNX space.
 func ExtractPCM16Features(pcm []byte, sampleRate int) AudioFeatures {
 	if sampleRate <= 0 {
 		sampleRate = 16000
@@ -21,14 +25,12 @@ func ExtractPCM16Features(pcm []byte, sampleRate int) AudioFeatures {
 		}
 	}
 
-	samples := make([]float64, n)
 	var sumSq float64
 	var zc int
 	var prev float64
 	for i := 0; i < n; i++ {
 		raw := int16(binary.LittleEndian.Uint16(pcm[i*2 : i*2+2]))
 		v := float64(raw) / 32768.0
-		samples[i] = v
 		sumSq += v * v
 		if i > 0 && ((prev >= 0 && v < 0) || (prev < 0 && v >= 0)) {
 			zc++
@@ -44,78 +46,36 @@ func ExtractPCM16Features(pcm []byte, sampleRate int) AudioFeatures {
 	zcr := float64(zc) / float64(n)
 	durationMs := int(float64(n) * 1000.0 / float64(sampleRate))
 
-	emb := computeSpectralEmbedding(samples, sampleRate, defaultAcousticEmbeddingDim)
 	return AudioFeatures{
 		RMS:              round3(rms),
 		EnergyDB:         round2(energyDB),
 		ZeroCrossingRate: round3(zcr),
 		DurationMs:       durationMs,
-		Embedding:        emb,
 	}
 }
 
-// computeSpectralEmbedding computes a compact Goertzel filterbank log-energy vector
-// across logarithmically spaced voice frequencies (85Hz..3800Hz), L2-normalized.
-func computeSpectralEmbedding(samples []float64, sampleRate int, dims int) []float32 {
-	if len(samples) == 0 || dims <= 0 {
-		return nil
+// ValidateCAMPlusPlusEmbedding checks that v is a valid finite non-zero 192-dim CAM++ vector
+// and returns its L2-normalized copy.
+func ValidateCAMPlusPlusEmbedding(v []float32) ([]float32, error) {
+	if len(v) != CAMPlusPlusEmbeddingDim {
+		return nil, fmt.Errorf("%w: got %d dims, expected %d", ErrInvalidEmbeddingDim, len(v), CAMPlusPlusEmbeddingDim)
 	}
-	// Analyze up to 16000 samples (~1s at 16kHz) with uniform stride for fast O(N) runtime.
-	const maxSamples = 4096
-	stride := 1
-	if len(samples) > maxSamples {
-		stride = len(samples) / maxSamples
+	var sum float64
+	for _, x := range v {
+		if math.IsNaN(float64(x)) || math.IsInf(float64(x), 0) {
+			return nil, fmt.Errorf("%w: contains NaN/Inf", ErrInvalidEmbeddingDim)
+		}
+		sum += float64(x) * float64(x)
 	}
-	win := make([]float64, 0, min(len(samples), maxSamples))
-	for i := 0; i < len(samples); i += stride {
-		win = append(win, samples[i])
+	if sum <= 1e-12 {
+		return nil, fmt.Errorf("%w: zero L2 norm", ErrInvalidEmbeddingDim)
 	}
-	effRate := float64(sampleRate) / float64(stride)
-	n := len(win)
-	if n < 16 {
-		vec := make([]float32, dims)
-		vec[0] = 1
-		return vec
+	inv := float32(1.0 / math.Sqrt(sum))
+	out := make([]float32, len(v))
+	for i, x := range v {
+		out[i] = x * inv
 	}
-
-	// Apply Hann window.
-	for i := 0; i < n; i++ {
-		w := 0.5 * (1.0 - math.Cos(2.0*math.Pi*float64(i)/float64(n-1)))
-		win[i] *= w
-	}
-
-	minFreq := 85.0
-	maxFreq := math.Min(3800.0, effRate*0.45)
-	if maxFreq <= minFreq {
-		maxFreq = minFreq + 500
-	}
-
-	vec := make([]float32, dims)
-	logMin := math.Log(minFreq)
-	logMax := math.Log(maxFreq)
-	for b := 0; b < dims; b++ {
-		frac := float64(b) / float64(max(dims-1, 1))
-		freq := math.Exp(logMin + frac*(logMax-logMin))
-		power := goertzelPower(win, freq, effRate)
-		vec[b] = float32(math.Log1p(power * 1000.0))
-	}
-	return NormalizeEmbedding(vec)
-}
-
-func goertzelPower(samples []float64, targetFreq, sampleRate float64) float64 {
-	omega := 2.0 * math.Pi * targetFreq / sampleRate
-	coeff := 2.0 * math.Cos(omega)
-	var s0, s1, s2 float64
-	for _, x := range samples {
-		s0 = x + coeff*s1 - s2
-		s2 = s1
-		s1 = s0
-	}
-	power := s1*s1 + s2*s2 - coeff*s1*s2
-	if power < 0 {
-		return 0
-	}
-	return power / float64(len(samples)*len(samples))
+	return out, nil
 }
 
 // ResamplePCM16Mono linearly resamples 16-bit signed LE mono PCM between arbitrary sample rates
@@ -171,6 +131,30 @@ func SplitStereoPCM16(pcm []byte) (left []byte, right []byte) {
 		right[i*2+1] = pcm[i*4+3]
 	}
 	return left, right
+}
+
+// MixStereoToMonoPCM16 mixes left and right mono PCM16 LE streams into a single averaged mono stream
+// without doubling duration or clipping.
+func MixStereoToMonoPCM16(left, right []byte) []byte {
+	n := min(len(left), len(right)) / 2
+	if n == 0 {
+		if len(left) > 0 {
+			out := make([]byte, len(left))
+			copy(out, left)
+			return out
+		}
+		out := make([]byte, len(right))
+		copy(out, right)
+		return out
+	}
+	out := make([]byte, n*2)
+	for i := 0; i < n; i++ {
+		l := int32(int16(binary.LittleEndian.Uint16(left[i*2 : i*2+2])))
+		r := int32(int16(binary.LittleEndian.Uint16(right[i*2 : i*2+2])))
+		avg := int16((l + r) / 2)
+		binary.LittleEndian.PutUint16(out[i*2:i*2+2], uint16(avg))
+	}
+	return out
 }
 
 // NormalizeEmbedding returns an L2 unit-norm copy of v.

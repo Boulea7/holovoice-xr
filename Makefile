@@ -16,7 +16,7 @@ endif
 
 .PHONY: help test test-engine test-python test-web test-android \
 	build build-engine build-web build-android \
-	demo demo-ndjson lint-spatial audit
+	run-local run-worker lint-spatial audit
 
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*##"; printf "HoloVoice XR targets:\n"} /^[a-zA-Z0-9_-]+:.*?##/ { printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
@@ -50,19 +50,19 @@ build-web: ## Build production WebSpatial React 2.0 bundle
 build-android: ## Assemble Android debug and release APKs
 	cd android && ./gradlew assembleDebug assembleRelease --no-daemon
 
-demo: ## Boot holovoice-daemon --provider demo (:9488) alongside WebSpatial preview (:4176)
+run-local: ## Boot real holovoice-daemon (--provider local on :9488) alongside WebSpatial preview (:4176)
 	@mkdir -p "$(RELEASE_DIR)"
 	cd engine && go build -o "$(RELEASE_DIR)/holovoice-daemon-local" ./cmd/holovoice-daemon
 	@set -euo pipefail; \
-	"$(RELEASE_DIR)/holovoice-daemon-local" --provider demo --listen :9488 & \
+	"$(RELEASE_DIR)/holovoice-daemon-local" --provider local --listen :9488 & \
 	DAEMON_PID=$$!; \
 	trap 'kill $$DAEMON_PID 2>/dev/null || true' EXIT INT TERM; \
 	sleep 1; \
-	echo "HoloVoice XR demo running -> Daemon http://127.0.0.1:9488 | Web http://127.0.0.1:4176"; \
+	echo "HoloVoice XR live -> Daemon http://127.0.0.1:9488 (Phone Companion: /companion) | Web http://127.0.0.1:4176"; \
 	cd web && npm run build && npm run preview -- --host 127.0.0.1 --port 4176
 
-demo-ndjson: ## Stream 4 turns of headless --provider demo --ndjson output
-	cd engine && go run ./cmd/holovoice-daemon --provider demo --ndjson --no-http --demo-max-turns 4 --demo-interval 250ms --demo-partial-interval 100ms
+run-worker: ## Launch local_asr Python worker (auto-detects ~/.cache/holovoice-models/)
+	cd engine/local_asr && python3 worker.py --backend auto --model-dir "$(HOME)/.cache/holovoice-models" --http-port 9489 --ws-port 9490
 
 lint-spatial: ## Run pico-space-pro-kit spatial-lint across web/ and android/
 	@if [[ -z "$(SPATIAL_LINT)" || ! -f "$(SPATIAL_LINT)" ]]; then \

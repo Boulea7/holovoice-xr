@@ -63,7 +63,7 @@ type DoubaoFrame struct {
 	HasSequence   bool
 	Sequence      int32
 	ErrorCode     uint32
-	Payload       []byte // Decompressed payload bytes
+	Payload       []byte
 }
 
 // EncodeDoubaoFrame packs a DoubaoFrame into the Volcengine SAUC v3 Big-Endian binary wire format.
@@ -94,7 +94,7 @@ func EncodeDoubaoFrame(frame DoubaoFrame) ([]byte, error) {
 	out.WriteByte((ver << 4) | (hdrWords & 0x0F))
 	out.WriteByte(((frame.MessageType & 0x0F) << 4) | (frame.MessageFlags & 0x0F))
 	out.WriteByte(((frame.Serialization & 0x0F) << 4) | (frame.Compression & 0x0F))
-	out.WriteByte(0x00) // reserved byte
+	out.WriteByte(0x00)
 
 	if frame.MessageType == DoubaoMsgServerErrorResponse {
 		_ = binary.Write(&out, binary.BigEndian, frame.ErrorCode)
@@ -173,17 +173,18 @@ func DecodeDoubaoFrame(raw []byte) (DoubaoFrame, error) {
 }
 
 // DoubaoConfig configures ByteDance Volcengine Doubao BigModel Streaming ASR (SAUC v3) or opt-in Dialogue mode.
-// All credentials strictly come from environment variables or caller injection (never hardcoded).
 type DoubaoConfig struct {
-	APIKey       string // Optional unified X-Api-Key (DOUBAO_API_KEY)
-	AppKey       string // Legacy/standard X-Api-App-Key (DOUBAO_APP_KEY)
-	AccessKey    string // Legacy/standard X-Api-Access-Key (DOUBAO_ACCESS_KEY)
-	ResourceID   string // X-Api-Resource-Id (DOUBAO_RESOURCE_ID, default volc.seedasr.sauc.duration)
-	EndpointURL  string // Public Volcengine WS URL (DOUBAO_WS_URL)
-	Mode         string // "sauc" (default) or opt-in "dialogue"
-	SampleRateHz int    // 16000 (default) or 24000
-	UseGzip      bool   // Compress client JSON/audio frames with gzip
-	Dialer       *websocket.Dialer
+	APIKey           string // Optional unified X-Api-Key (DOUBAO_API_KEY)
+	AppKey           string // X-Api-App-Key (DOUBAO_APP_KEY)
+	AccessKey        string // X-Api-Access-Key (DOUBAO_ACCESS_KEY)
+	ResourceID       string // X-Api-Resource-Id (DOUBAO_RESOURCE_ID)
+	EndpointURL      string // Public Volcengine WS URL (DOUBAO_WS_URL)
+	Mode             string // "sauc" (default) or opt-in "dialogue"
+	SampleRateHz     int    // 16000 (default) or 24000
+	UseGzip          bool   // Compress client JSON/audio frames with gzip
+	ReconnectBackoff time.Duration
+	Embedder         diarize.EmbeddingExtractor
+	Dialer           *websocket.Dialer
 }
 
 // DoubaoConfigFromEnv reads Doubao credentials and endpoint configuration strictly from env vars.
@@ -210,30 +211,31 @@ func DoubaoConfigFromEnv() DoubaoConfig {
 		}
 	}
 	return DoubaoConfig{
-		APIKey:       strings.TrimSpace(os.Getenv("DOUBAO_API_KEY")),
-		AppKey:       strings.TrimSpace(os.Getenv("DOUBAO_APP_KEY")),
-		AccessKey:    strings.TrimSpace(os.Getenv("DOUBAO_ACCESS_KEY")),
-		ResourceID:   resID,
-		EndpointURL:  endpoint,
-		Mode:         mode,
-		SampleRateHz: 16000,
-		UseGzip:      true,
+		APIKey:           strings.TrimSpace(os.Getenv("DOUBAO_API_KEY")),
+		AppKey:           strings.TrimSpace(os.Getenv("DOUBAO_APP_KEY")),
+		AccessKey:        strings.TrimSpace(os.Getenv("DOUBAO_ACCESS_KEY")),
+		ResourceID:       resID,
+		EndpointURL:      endpoint,
+		Mode:             mode,
+		SampleRateHz:     16000,
+		UseGzip:          true,
+		ReconnectBackoff: 500 * time.Millisecond,
 	}
 }
 
-// DoubaoProvider implements Provider for ByteDance Volcengine Doubao SAUC v3 streaming ASR.
+// DoubaoProvider implements Provider for ByteDance Volcengine Doubao SAUC v3 streaming ASR
+// with automatic WS reconnect, stereo ChannelHint preservation, and segment-timestamp PCM alignment.
 type DoubaoProvider struct {
-	mu           sync.Mutex
-	writeMu      sync.Mutex
-	cfg          DoubaoConfig
-	conn         *websocket.Conn
-	cancel       context.CancelFunc
-	doneCh       chan struct{}
-	seq          atomic.Int32
-	uttCounter   atomic.Uint64
-	activeUttID  string
-	recentPCM    []byte
-	lastEnergyDB float64
+	mu          sync.Mutex
+	writeMu     sync.Mutex
+	cfg         DoubaoConfig
+	conn        *websocket.Conn
+	cancel      context.CancelFunc
+	doneCh      chan struct{}
+	seq         atomic.Int32
+	uttCounter  atomic.Uint64
+	activeUttID string
+	audioBuf    *TimestampedAudioBuffer
 }
 
 // NewDoubaoProvider creates a Volcengine Doubao streaming ASR provider.
@@ -258,7 +260,13 @@ func NewDoubaoProvider(cfg DoubaoConfig) *DoubaoProvider {
 	if cfg.SampleRateHz != 16000 && cfg.SampleRateHz != 24000 {
 		cfg.SampleRateHz = 16000
 	}
-	return &DoubaoProvider{cfg: cfg}
+	if cfg.ReconnectBackoff <= 0 {
+		cfg.ReconnectBackoff = 500 * time.Millisecond
+	}
+	return &DoubaoProvider{
+		cfg:      cfg,
+		audioBuf: NewTimestampedAudioBuffer(30000),
+	}
 }
 
 func (p *DoubaoProvider) Name() string { return "doubao" }
@@ -377,7 +385,7 @@ func (p *DoubaoProvider) BuildAudioChunkFrame(pcm []byte, seq int32, isLast bool
 	})
 }
 
-// Start dials Volcengine Doubao SAUC v3 WebSocket, sends the initial FullClientRequest, and reads responses.
+// Start dials Volcengine Doubao SAUC v3 WebSocket, sends FullClientRequest, and maintains automatic WS reconnection.
 func (p *DoubaoProvider) Start(ctx context.Context, emit EmitFunc, onStatus StatusFunc) error {
 	if !p.Ready() {
 		if onStatus != nil {
@@ -392,6 +400,7 @@ func (p *DoubaoProvider) Start(ctx context.Context, emit EmitFunc, onStatus Stat
 	if dialer == nil {
 		dialer = websocket.DefaultDialer
 	}
+	baseBackoff := p.cfg.ReconnectBackoff
 	p.mu.Unlock()
 
 	if onStatus != nil {
@@ -420,6 +429,7 @@ func (p *DoubaoProvider) Start(ctx context.Context, emit EmitFunc, onStatus Stat
 	p.cancel = cancel
 	p.doneCh = doneCh
 	p.seq.Store(1)
+	p.audioBuf.ResetStreamClock()
 	p.mu.Unlock()
 
 	if err := p.writeBinary(initFrame); err != nil {
@@ -435,39 +445,98 @@ func (p *DoubaoProvider) Start(ctx context.Context, emit EmitFunc, onStatus Stat
 
 	go func() {
 		defer func() {
-			_ = conn.Close()
+			p.mu.Lock()
+			c := p.conn
+			p.conn = nil
+			p.mu.Unlock()
+			if c != nil {
+				_ = c.Close()
+			}
 			close(doneCh)
 		}()
+
+		backoff := baseBackoff
+		current := conn
 		for {
-			select {
-			case <-runCtx.Done():
+			if runCtx.Err() != nil {
 				return
-			default:
 			}
-			_, raw, err := conn.ReadMessage()
-			if err != nil {
-				if runCtx.Err() == nil && onStatus != nil {
-					onStatus("error", fmt.Sprintf("Doubao stream closed: %v", err))
+			if current == nil {
+				select {
+				case <-runCtx.Done():
+					return
+				case <-time.After(backoff):
 				}
-				return
+				nextConn, _, dialErr := dialer.DialContext(runCtx, endpoint, p.RequestHeaders(""))
+				if dialErr != nil {
+					if onStatus != nil && runCtx.Err() == nil {
+						onStatus("reconnecting", fmt.Sprintf("Doubao reconnect failed (%v); retrying...", dialErr))
+					}
+					backoff = minDuration(backoff*2, 10*time.Second)
+					continue
+				}
+				reInit, buildErr := p.BuildFullClientRequest()
+				if buildErr != nil {
+					_ = nextConn.Close()
+					backoff = minDuration(backoff*2, 10*time.Second)
+					continue
+				}
+				p.mu.Lock()
+				p.conn = nextConn
+				p.seq.Store(1)
+				p.activeUttID = ""
+				p.audioBuf.ResetStreamClock()
+				p.mu.Unlock()
+				if err := p.writeBinary(reInit); err != nil {
+					_ = nextConn.Close()
+					p.mu.Lock()
+					p.conn = nil
+					p.mu.Unlock()
+					backoff = minDuration(backoff*2, 10*time.Second)
+					continue
+				}
+				current = nextConn
+				backoff = baseBackoff
+				if onStatus != nil {
+					onStatus("streaming", "Doubao BigModel Streaming ASR reconnected")
+				}
 			}
-			captions, statusMsg, decodeErr := p.ParseServerFrame(raw)
-			if decodeErr != nil && onStatus != nil {
-				onStatus("error", decodeErr.Error())
-				continue
-			}
-			if statusMsg != "" && onStatus != nil {
-				onStatus("info", statusMsg)
-			}
-			for _, c := range captions {
-				emit(c)
+
+			for {
+				if runCtx.Err() != nil {
+					return
+				}
+				_, raw, readErr := current.ReadMessage()
+				if readErr != nil {
+					_ = current.Close()
+					current = nil
+					p.mu.Lock()
+					p.conn = nil
+					p.mu.Unlock()
+					if runCtx.Err() == nil && onStatus != nil {
+						onStatus("reconnecting", fmt.Sprintf("Doubao stream closed (%v); reconnecting...", readErr))
+					}
+					break
+				}
+				captions, statusMsg, decodeErr := p.ParseServerFrame(raw)
+				if decodeErr != nil && onStatus != nil {
+					onStatus("error", decodeErr.Error())
+					continue
+				}
+				if statusMsg != "" && onStatus != nil {
+					onStatus("info", statusMsg)
+				}
+				for _, c := range captions {
+					emit(c)
+				}
 			}
 		}
 	}()
 	return nil
 }
 
-// SendAudio resamples PCM16 to configured Doubao rate (16kHz or 24kHz) and sends an AudioOnlyRequest binary frame.
+// SendAudio resamples PCM16 to configured Doubao rate, records timestamped 16kHz PCM + ChannelHint,
+// and sends an AudioOnlyRequest binary frame.
 func (p *DoubaoProvider) SendAudio(_ context.Context, chunk AudioChunk) error {
 	if len(chunk.PCM) == 0 {
 		return nil
@@ -486,18 +555,18 @@ func (p *DoubaoProvider) SendAudio(_ context.Context, chunk AudioChunk) error {
 		return errors.New("doubao websocket not connected")
 	}
 
-	pcmOut := diarize.ResamplePCM16Mono(chunk.PCM, sr, targetSR)
-	feats := diarize.ExtractPCM16Features(pcmOut, targetSR)
-
-	p.mu.Lock()
-	p.lastEnergyDB = feats.EnergyDB
-	p.recentPCM = append(p.recentPCM, diarize.ResamplePCM16Mono(chunk.PCM, sr, 16000)...)
-	const maxBufBytes = 16000 * 2 * 2
-	if len(p.recentPCM) > maxBufBytes {
-		p.recentPCM = append([]byte(nil), p.recentPCM[len(p.recentPCM)-maxBufBytes:]...)
+	pcm16k := diarize.ResamplePCM16Mono(chunk.PCM, sr, 16000)
+	var diarize16k []byte
+	if len(chunk.DiarizePCM) >= 2 {
+		diarize16k = diarize.ResamplePCM16Mono(chunk.DiarizePCM, sr, 16000)
 	}
-	p.mu.Unlock()
+	nowMs := chunk.TimestampMs
+	if nowMs <= 0 {
+		nowMs = time.Now().UnixMilli()
+	}
+	p.audioBuf.Append(pcm16k, diarize16k, nowMs, chunk.ChannelHint, chunk.SourceRole, chunk.SpeakerHint, chunk.SpeakerName)
 
+	pcmOut := diarize.ResamplePCM16Mono(chunk.PCM, sr, targetSR)
 	nextSeq := p.seq.Add(1)
 	frame, err := p.BuildAudioChunkFrame(pcmOut, nextSeq, false)
 	if err != nil {
@@ -506,7 +575,8 @@ func (p *DoubaoProvider) SendAudio(_ context.Context, chunk AudioChunk) error {
 	return p.writeBinary(frame)
 }
 
-// ParseServerFrame decodes a Volcengine binary frame and extracts partial/definite utterances.
+// ParseServerFrame decodes a Volcengine binary frame, slices the exact utterance PCM via
+// [start_time, end_time] stream timestamps, preserves stereo ChannelHint, and extracts 192-dim CAM++ embeddings.
 func (p *DoubaoProvider) ParseServerFrame(raw []byte) ([]RawCaption, string, error) {
 	frame, err := DecodeDoubaoFrame(raw)
 	if err != nil {
@@ -536,17 +606,17 @@ func (p *DoubaoProvider) ParseServerFrame(raw []byte) ([]RawCaption, string, err
 	}
 
 	p.mu.Lock()
-	defer p.mu.Unlock()
-
+	embedder := p.cfg.Embedder
 	now := time.Now().UnixMilli()
-	var emb []float32
-	if len(p.recentPCM) >= 320 {
-		emb = diarize.ExtractPCM16Features(p.recentPCM, 16000).Embedding
-	}
-	energy := p.lastEnergyDB
 
 	if len(resp.Result.Utterances) > 0 {
 		out := make([]RawCaption, 0, len(resp.Result.Utterances))
+		type uttWork struct {
+			caption RawCaption
+			slice   AudioSlice
+			isFinal bool
+		}
+		works := make([]uttWork, 0, len(resp.Result.Utterances))
 		for idx, u := range resp.Result.Utterances {
 			text := strings.TrimSpace(u.Text)
 			if text == "" {
@@ -568,25 +638,55 @@ func (p *DoubaoProvider) ParseServerFrame(raw []byte) ([]RawCaption, string, err
 			if u.Definite {
 				conf = 0.95
 				p.activeUttID = ""
-				p.recentPCM = nil
 			}
-			out = append(out, RawCaption{
-				UtteranceID: uttID,
-				Text:        text,
-				Lang:        lang,
-				IsFinal:     u.Definite,
-				Confidence:  conf,
-				StartMs:     now,
-				EndMs:       now + max64(0, u.EndTime-u.StartTime),
-				Embedding:   emb,
-				EnergyDB:    energy,
+
+			var slice AudioSlice
+			if u.EndTime > u.StartTime {
+				slice = p.audioBuf.SliceByStreamMs(u.StartTime, u.EndTime)
+			}
+			if len(slice.PCM) == 0 {
+				slice = p.audioBuf.SliceRecent(max64(500, u.EndTime-u.StartTime))
+			}
+
+			startMs, endMs := sliceTimestamps(slice, now)
+			if endMs == startMs && u.EndTime > u.StartTime {
+				endMs = startMs + (u.EndTime - u.StartTime)
+			}
+			works = append(works, uttWork{
+				caption: RawCaption{
+					UtteranceID: uttID,
+					Text:        text,
+					Lang:        lang,
+					IsFinal:     u.Definite,
+					Confidence:  conf,
+					StartMs:     startMs,
+					EndMs:       endMs,
+					DurationMs:  slice.DurationMs,
+					EnergyDB:    slice.EnergyDB,
+					ChannelHint: slice.ChannelHint,
+					SourceRole:  slice.SourceRole,
+					SpeakerHint: slice.SpeakerHint,
+					SpeakerName: slice.SpeakerName,
+					ComputeTier: computeTierForCloud(slice.SourceRole),
+				},
+				slice:   slice,
+				isFinal: u.Definite,
 			})
+		}
+		p.mu.Unlock()
+
+		for _, w := range works {
+			if w.isFinal {
+				w.caption.Embedding = extractCAMEmbedding(embedder, w.slice)
+			}
+			out = append(out, w.caption)
 		}
 		return out, "", nil
 	}
 
 	text := strings.TrimSpace(resp.Result.Text)
 	if text == "" {
+		p.mu.Unlock()
 		return nil, "", nil
 	}
 	if p.activeUttID == "" {
@@ -596,18 +696,31 @@ func (p *DoubaoProvider) ParseServerFrame(raw []byte) ([]RawCaption, string, err
 	uttID := p.activeUttID
 	if isFinal {
 		p.activeUttID = ""
-		p.recentPCM = nil
 	}
+	slice := p.audioBuf.SliceRecent(2000)
+	p.mu.Unlock()
+
+	var emb []float32
+	if isFinal {
+		emb = extractCAMEmbedding(embedder, slice)
+	}
+	startMs, endMs := sliceTimestamps(slice, now)
 	return []RawCaption{{
 		UtteranceID: uttID,
 		Text:        text,
 		Lang:        detectScriptLang(text),
 		IsFinal:     isFinal,
 		Confidence:  0.90,
-		StartMs:     now,
-		EndMs:       now,
+		StartMs:     startMs,
+		EndMs:       endMs,
+		DurationMs:  slice.DurationMs,
 		Embedding:   emb,
-		EnergyDB:    energy,
+		EnergyDB:    slice.EnergyDB,
+		ChannelHint: slice.ChannelHint,
+		SourceRole:  slice.SourceRole,
+		SpeakerHint: slice.SpeakerHint,
+		SpeakerName: slice.SpeakerName,
+		ComputeTier: computeTierForCloud(slice.SourceRole),
 	}}, "", nil
 }
 

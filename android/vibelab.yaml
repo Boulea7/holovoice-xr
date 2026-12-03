@@ -3,49 +3,54 @@
 
 app:
   name: HoloVoice XR
-  slogan: Spatial per-speaker live subtitles, Galgame MR captions, and speaker diarization for PICO Space Pro.
+  slogan: 100% offline ARM64 spatial speaker-anchored live bilingual subtitles & diarization for PICO Space Pro.
   description: >-
-    HoloVoice XR transforms real-world conversations and bilingual meetings into calm, spatially anchored
-    Cloud Crystal subtitles on PICO OS 6. Float live captions directly beneath each active speaker in 3D space,
-    switch into a theatrical Galgame visual-novel dialogue HUD with quick-reply memory, or open a Feishu-inspired
-    searchable speaker-grouped meeting transcript with one-tap SRT, WebVTT, and Markdown export.
+    HoloVoice XR transforms real-world conversations and multilingual meetings into crisp, speaker-anchored
+    Cloud Crystal bilingual subtitles on PICO OS 6. Powered by 100% offline on-device Snapdragon 8 Elite
+    ARM64 speech recognition (sherpa-onnx v2.0.3 static AAR) plus seamless 4-tier compute routing
+    (On-Device Offline, Mac LAN Offload, Phone Companion QR Mic, and Cloud Realtime), HoloVoice XR floats
+    original and real-time translated captions cleanly at each speaker's cranium-derived upper-chest pose
+    without jaw-motion bounce.
 
     Core capabilities:
-    - Spatial Per-Speaker MR Mode with WorldAnchor gaze-pinning, yaw-only billboard follow, off-FOV edge chevrons, and Self vs Interlocutor distinction
-    - Galgame / Visual Novel MR Mode with translucent Cloud Crystal bottom-arc dialogue frame, speaker crests, quick-reply choices, and scene backlog
-    - Feishu Calm Live-Captions & Transcript Drawer Mode with speaker filtering, rename, search, and SRT/VTT/Markdown export
-    - 3-second Register My Voice onboarding, AudioRecord PCM16 streaming, and built-in zero-backend Demo Simulator
-    - Pluggable OpenAI Realtime GA, Volcengine Doubao Real-Time SAUC v3, and local sherpa-onnx (16KB-aligned) backends
+    - Multi-Mode 3D Speaker Anchoring: Full Space SpatialML/Camera2 cranium face tracking with
+      StagePoseHistory exposure-time registration, lip-motion jawOpen/VAD locking, One-Euro + 2cm deadzone
+      filtering, plus always-ready Gaze-Pin WorldAnchor, Radial Seat Map (9/10/12/2/3 o'clock), and
+      Peripheral HUD + Off-FoV Directional Chevrons
+    - 100% Offline GMS-Free ARM64 Speech Stack: TEN-VAD / Silero VAD v5 + X-ASR 480ms streaming Zipformer +
+      SenseVoiceSmall multilingual 2nd-pass + 192-dim 3D-Speaker CAM++ voiceprint diarization + 1-pinch
+      voice naming
+    - Decoupled Real-Time Bilingual Translation across every compute tier (local HY-MT1.5-1.8B / Ollama /
+      MLX or OpenAI / Doubao / DeepL)
+    - Zero-Install Phone Companion QR Mic (/companion) & Detachable Multi-Window Live Transcript with
+      searchable speaker timeline, voiceprint roster, and SRT / WebVTT / Markdown export
   tags:
     - vibelab_server_vibe_app_tag_productivity
     - vibelab_server_vibe_app_tag_accessibility
   category: application
   icon: app/src/main/res/mipmap-xxxhdpi/ic_spatial_launcher.png
-  # Supply 2560x1440 runtime screenshots under assets/ before `pico-release-cli add`
-  landscape: assets/landscape-2560x1440.png
-  detail_images:
-    - assets/detail-1-spatial-mr.png
-    - assets/detail-2-galgame-mode.png
-    - assets/detail-3-feishu-transcript.png
-    - assets/detail-4-voiceprint-provider.png
   videos: []
 
 version:
-  name: V0.1.0
+  name: V0.2.0
   notes: >-
-    Initial release of HoloVoice XR built natively with PICO Spatial Compose 6.3.4:
-    - Spatial Per-Speaker MR Mode with WorldAnchor gaze-pin, Camera2 face-box hook, EMA smoothing, and >=32deg off-FOV edge arrows
-    - Galgame / Visual Novel MR Mode with glowing speaker crests, streaming dialogue flow, quick-reply memory, and scene backlog
-    - Feishu Calm Live-Captions & searchable speaker-grouped Transcript Drawer with SRT/VTT/Markdown export
-    - 3-second Register My Voice voiceprint onboarding, AudioRecord PCM16 streamer, and offline Demo Simulator
-    - PXRC-Package-R1001 3-layer Display P3 3D icon + 16KB ELF alignment compliance (arm64-v8a)
+    Production release of HoloVoice XR built natively with PICO Spatial Compose 6.3.4:
+    - 100% offline on-device ARM64 ASR + 192-dim CAM++ diarization via sherpa-onnx v2.0.3 static AAR
+      (Android 16 Snapdragon 8 Elite SIGILL-safe, 16 KB ELF aligned)
+    - Multi-Mode 3D Speaker Anchoring with cranium-derived upper-chest pose, One-Euro + 2cm deadzone,
+      Gaze-Pin WorldAnchor, Radial Seat Map, and Off-FoV chevrons
+    - 4-Tier Compute Routing (On-Device Offline / Mac LAN mDNS / Phone Companion QR Mic / Cloud Realtime)
+      with GMS-free real-time bilingual translation across every tier
+    - Full Simplified Chinese (zh-CN) & English localization, 6DoF Space Controller ray-pin + haptics +
+      OnBackInvokedCallback, and detachable multi-window Transcript with SRT/VTT/Markdown export
+    - PXRC-Package-R1001 3-layer Display P3 3D icon + 16 KB ELF alignment compliance (arm64-v8a)
 
 build:
   repo_url: https://github.com/Boulea7/holovoice-xr
   repo_visibility: public
   tech_stack: android_spatial
   ai_tool: Antigravity
-  ai_model: gemini-pro
+  ai_model: gemini-4-neon-xhigh
   features:
     - hand_tracking
     - eye_tracking

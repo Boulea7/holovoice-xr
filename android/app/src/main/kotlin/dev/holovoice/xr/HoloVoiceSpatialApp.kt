@@ -12,6 +12,7 @@ import com.pico.spatial.ui.foundation.dsl.WindowContainer
 import com.pico.spatial.ui.foundation.dsl.WindowContainerSize
 import com.pico.spatial.ui.foundation.dsl.WorldScale
 import com.pico.spatial.ui.platform.resize.ContainerResizeType
+import dev.holovoice.xr.spatial.SpatialAnchoringCoordinator
 import dev.holovoice.xr.state.HoloVoiceController
 import dev.holovoice.xr.ui.DetachedTranscriptWindow
 import dev.holovoice.xr.ui.FullMrStageContent
@@ -23,17 +24,21 @@ const val MR_FULL_STAGE_ID = "holovoice_mr_stage"
 
 /**
  * Multi-container PICO OS 6 Spatial Compose 6.3.4 app graph for HoloVoice XR:
- * 1. `DefaultWindowContainer`: Main Cloud Crystal HUD (Spatial MR / Galgame / Feishu Calm modes)
- * 2. `WindowContainer` (`holovoice_transcript_window`): Detached Feishu Calm Transcript & Export companion window
- * 3. `Stage` (`holovoice_mr_stage`): Passthrough-first Full Space MR Stage for SensePack `WorldAnchor` placement
+ * 1. `DefaultWindowContainer`: Main Cloud Crystal HUD (Spatial MR / Bilingual Dialogue / Feishu Transcript)
+ * 2. `WindowContainer` (`holovoice_transcript_window`): Detachable `HoloVoiceTranscriptWindow` with searchable
+ *    speaker timeline, voiceprint roster, and SRT / WebVTT / Markdown export (multi-window contest gate)
+ * 3. `Stage` (`holovoice_mr_stage`): Passthrough-first Full Space MR Stage for real cranium-anchored
+ *    speaker captions and SensePack `WorldAnchor` placement
  */
 fun holoVoiceSpatialApp(scope: SpatialAppScope) = with(scope) {
     val controller = HoloVoiceController.shared
+    val spatial = SpatialAnchoringCoordinator.shared
 
     DefaultWindowContainer {
         PicoTheme {
             HoloVoiceMainWindow(
                 controller = controller,
+                spatial = spatial,
                 modifier = Modifier.windowConstraints(minWidth = 1040.dp, minHeight = 660.dp),
             )
         }
@@ -42,7 +47,7 @@ fun holoVoiceSpatialApp(scope: SpatialAppScope) = with(scope) {
     WindowContainer(
         id = TRANSCRIPT_POPOUT_WINDOW_ID,
         resizeType = ContainerResizeType.ContentSize,
-        defaultSize = WindowContainerSize(width = 920.dp, height = 680.dp),
+        defaultSize = WindowContainerSize(width = 960.dp, height = 700.dp),
         form = Form.Planar,
         worldScale = WorldScale.Dynamic,
         enableMaterialBackground = true,
@@ -60,7 +65,10 @@ fun holoVoiceSpatialApp(scope: SpatialAppScope) = with(scope) {
         immersion = Immersion(0, 0, 25),
     ) {
         PicoTheme {
-            FullMrStageContent(controller = controller)
+            FullMrStageContent(
+                controller = controller,
+                spatial = spatial,
+            )
         }
     }
 }

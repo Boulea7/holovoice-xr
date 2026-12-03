@@ -2,16 +2,20 @@ package dev.holovoice.xr.state
 
 import dev.holovoice.xr.diarize.SpeakerClusteringEngine
 import dev.holovoice.xr.export.TranscriptFormatter
+import dev.holovoice.xr.model.AudioSourceMode
 import dev.holovoice.xr.model.CaptionSegment
+import dev.holovoice.xr.model.ComputeTier
 import dev.holovoice.xr.model.ConnectionStatus
+import dev.holovoice.xr.model.DiscoveredDaemon
 import dev.holovoice.xr.model.DisplayMode
 import dev.holovoice.xr.model.ExportFormat
 import dev.holovoice.xr.model.NormalizedFaceBox
+import dev.holovoice.xr.model.OnDeviceModelStatus
 import dev.holovoice.xr.model.ProviderConfig
 import dev.holovoice.xr.model.ProviderKind
 import dev.holovoice.xr.model.ProviderModalState
 import dev.holovoice.xr.model.ProviderReadiness
-import dev.holovoice.xr.model.QuickReplyChoice
+import dev.holovoice.xr.model.RuntimeStrings
 import dev.holovoice.xr.model.SpatialAnchor3D
 import dev.holovoice.xr.model.SpeakerProfile
 import dev.holovoice.xr.model.SpeakerProjection
@@ -20,28 +24,45 @@ import dev.holovoice.xr.model.VoiceprintOnboardingState
 import dev.holovoice.xr.model.VoiceprintStage
 import dev.holovoice.xr.protocol.HoloVoiceProtocol
 import dev.holovoice.xr.spatial.SpatialAnchorEngine
+import java.util.Locale
 
 /**
- * Immutable UI state for HoloVoice XR across all 3 spatial display modes and modals.
+ * Immutable UI state for HoloVoice XR across all 3 spatial display modes, 4 compute tiers,
+ * real permission/model readiness, VAD telemetry, and modals.
+ *
+ * ZERO demo speakers (no Alice/Kenji/Mina) and ZERO hardcoded quick-reply scripts.
  */
 data class HoloVoiceUiState(
     val displayMode: DisplayMode = DisplayMode.SPATIAL_MR,
-    val connectionStatus: ConnectionStatus = ConnectionStatus.DEMO_LOCAL,
+    val connectionStatus: ConnectionStatus = ConnectionStatus.IDLE,
+    val activeComputeTier: ComputeTier = ComputeTier.ON_DEVICE_OFFLINE,
     val providerConfig: ProviderConfig = ProviderConfig(),
-    val providerReadiness: ProviderReadiness = ProviderReadiness(demo = true),
-    val speakers: List<SpeakerProfile> = SpeakerClusteringEngine.defaultCanonicalSpeakers(),
+    val providerReadiness: ProviderReadiness = ProviderReadiness(),
+    val modelStatus: OnDeviceModelStatus = OnDeviceModelStatus(),
+    val micPermissionGranted: Boolean = false,
+    val cameraPermissionGranted: Boolean = false,
+    val audioSourceMode: AudioSourceMode = AudioSourceMode.UNPROCESSED,
+    val discoveredDaemons: List<DiscoveredDaemon> = emptyList(),
+    val phoneCompanionConnected: Boolean = false,
+    val phoneCompanionEndpoint: String? = null,
+    val phoneCompanionPairingUrl: String? = null,
+    val translatorReachable: Boolean = false,
+    val translatorStatusDetail: String = RuntimeStrings.translatorChecking(),
+    val vadActive: Boolean = false,
+    val vadEnergy: Float = 0f,
+    val vadTimestampMs: Long = 0L,
+    val speakers: List<SpeakerProfile> = listOf(SpeakerClusteringEngine.defaultSelfSpeaker()),
     val segments: List<CaptionSegment> = emptyList(),
     val activePartialBySpeaker: Map<String, CaptionSegment> = emptyMap(),
     val latestSpeakerId: String? = null,
     val viewerYawDeg: Float = 0f,
+    val viewerPitchDeg: Float = 0f,
     val projections: Map<String, SpeakerProjection> = emptyMap(),
-    val faceBoxAssistEnabled: Boolean = false,
-    val micStreaming: Boolean = true,
-    val micRmsLevel: Float = 0.08f,
+    val faceBoxAssistEnabled: Boolean = true,
+    val micStreaming: Boolean = false,
+    val micRmsLevel: Float = 0f,
     // Galgame / Visual Novel MR state
     val galgameBacklogOpen: Boolean = false,
-    val quickReplyChoices: List<QuickReplyChoice> = defaultQuickReplies(),
-    val rememberedQuickReplies: List<String> = emptyList(),
     // Feishu Calm Live-Captions & Transcript Drawer state
     val transcriptDrawerOpen: Boolean = true,
     val searchQuery: String = "",
@@ -51,17 +72,20 @@ data class HoloVoiceUiState(
     val renameDraft: String = "",
     val exportPreviewFormat: ExportFormat? = null,
     val exportPreviewContent: String? = null,
-    // Modals (full CE-011 open -> act -> feedback -> close lifecycle)
+    // Modals (full open -> act -> feedback -> close lifecycle)
     val voiceprintModal: VoiceprintOnboardingState = VoiceprintOnboardingState(),
     val providerModal: ProviderModalState = ProviderModalState(),
     val statusBanner: String? = null,
 ) {
+    val onDeviceModelsReady: Boolean get() = modelStatus.ready
+    val missingModels: List<String> get() = modelStatus.missingFiles
+
     val activeInterlocutors: List<SpeakerProfile>
         get() = speakers.filter { !it.isSelf }
 
     val selfSpeaker: SpeakerProfile
         get() = speakers.firstOrNull { it.isSelf }
-            ?: SpeakerClusteringEngine.defaultCanonicalSpeakers().first()
+            ?: SpeakerClusteringEngine.defaultSelfSpeaker()
 
     /**
      * Most recent caption segment for a given speaker (rolling partial takes precedence over locked final).
@@ -98,45 +122,28 @@ data class HoloVoiceUiState(
                 matchesSelf && matchesSpeaker && matchesQuery
             }
         }
-
-    companion object {
-        fun defaultQuickReplies(): List<QuickReplyChoice> = listOf(
-            QuickReplyChoice(
-                id = "qr-confirm",
-                label = "Confirm 16KB & Audio",
-                replyText = "Confirmed — arm64 16KB alignment and spatial anchoring look crisp.",
-                translation = "已确认，arm64 16KB 页对齐与空间锚点都很稳。",
-                tone = "confident",
-            ),
-            QuickReplyChoice(
-                id = "qr-translate",
-                label = "Ask for Japanese recap",
-                replyText = "Kenji, could you recap the latency budget in Japanese too?",
-                translation = "健司，可以把延迟预算再用日语复述一下吗？",
-                tone = "curious",
-            ),
-            QuickReplyChoice(
-                id = "qr-pin",
-                label = "Pin around table",
-                replyText = "Let's pin everyone's captions right below eye level for the demo.",
-                translation = "我们把每个人的字幕都固定在视线下方，方便演示。",
-                tone = "calm",
-            ),
-        )
-    }
 }
 
 /**
  * Deterministic pure-Kotlin state reducer for HoloVoice XR.
- * Handles WS/REST events, partial->final locking, mode transitions, speaker operations,
- * 3D projection updates, Galgame quick-reply memory, and CE-011 modal lifecycles.
+ * Handles real ASR events, partial->final locking, decoupled translation attachment,
+ * multi-mode 3D speaker anchoring, permissions/model readiness, and modal lifecycles.
  */
 class CaptionStateMachine(
     val clusteringEngine: SpeakerClusteringEngine = SpeakerClusteringEngine(),
     val anchorEngine: SpatialAnchorEngine = SpatialAnchorEngine(),
-    private val maxStoredSegments: Int = 240,
+    private val maxStoredSegments: Int = 360,
 ) {
-    fun initialState(): HoloVoiceUiState = recomputeProjections(HoloVoiceUiState())
+    fun initialState(
+        initialSpeakers: List<SpeakerProfile> = listOf(SpeakerClusteringEngine.defaultSelfSpeaker()),
+    ): HoloVoiceUiState {
+        val safeSpeakers = if (initialSpeakers.any { it.isSelf }) {
+            initialSpeakers
+        } else {
+            listOf(SpeakerClusteringEngine.defaultSelfSpeaker()) + initialSpeakers
+        }
+        return recomputeProjections(HoloVoiceUiState(speakers = safeSpeakers))
+    }
 
     fun switchMode(state: HoloVoiceUiState, mode: DisplayMode): HoloVoiceUiState =
         state.copy(
@@ -151,16 +158,83 @@ class CaptionStateMachine(
             ),
         )
 
+    fun setMicStreaming(state: HoloVoiceUiState, streaming: Boolean): HoloVoiceUiState =
+        state.copy(micStreaming = streaming, micRmsLevel = if (streaming) state.micRmsLevel else 0f)
+
     fun toggleMicStreaming(state: HoloVoiceUiState): HoloVoiceUiState =
-        state.copy(micStreaming = !state.micStreaming)
+        setMicStreaming(state, !state.micStreaming)
 
     fun updateMicRms(state: HoloVoiceUiState, rms: Float): HoloVoiceUiState =
         state.copy(micRmsLevel = rms.coerceIn(0f, 1f))
 
-    fun setViewerYaw(state: HoloVoiceUiState, yawDeg: Float): HoloVoiceUiState {
-        val clamped = anchorEngine.normalizeAngleDeg(yawDeg).coerceIn(-75f, 75f)
-        return recomputeProjections(state.copy(viewerYawDeg = clamped))
+    fun updateVadTelemetry(
+        state: HoloVoiceUiState,
+        active: Boolean,
+        energy: Float,
+        timestampMs: Long,
+    ): HoloVoiceUiState = state.copy(
+        vadActive = active,
+        vadEnergy = energy.coerceIn(0f, 1f),
+        vadTimestampMs = timestampMs,
+    )
+
+    fun updatePermissions(
+        state: HoloVoiceUiState,
+        micGranted: Boolean,
+        cameraGranted: Boolean,
+    ): HoloVoiceUiState {
+        val nextStatus = when {
+            !micGranted -> ConnectionStatus.PERMISSION_REQUIRED
+            state.connectionStatus == ConnectionStatus.PERMISSION_REQUIRED -> ConnectionStatus.IDLE
+            else -> state.connectionStatus
+        }
+        return state.copy(
+            micPermissionGranted = micGranted,
+            cameraPermissionGranted = cameraGranted,
+            connectionStatus = nextStatus,
+        )
     }
+
+    fun updateModelStatus(state: HoloVoiceUiState, status: OnDeviceModelStatus): HoloVoiceUiState =
+        state.copy(
+            modelStatus = status,
+            providerReadiness = state.providerReadiness.copy(onDevice = status.ready),
+        )
+
+    fun updateDiscoveredDaemons(state: HoloVoiceUiState, daemons: List<DiscoveredDaemon>): HoloVoiceUiState =
+        state.copy(discoveredDaemons = daemons)
+
+    fun setAudioSourceMode(state: HoloVoiceUiState, mode: AudioSourceMode): HoloVoiceUiState =
+        state.copy(
+            audioSourceMode = mode,
+            providerConfig = state.providerConfig.copy(audioSourceMode = mode),
+        )
+
+    fun setComputeTier(state: HoloVoiceUiState, tier: ComputeTier): HoloVoiceUiState {
+        val nextProvider = when (tier) {
+            ComputeTier.ON_DEVICE_OFFLINE -> ProviderKind.ON_DEVICE_SHERPA
+            ComputeTier.MAC_LAN -> ProviderKind.MAC_LAN_DAEMON
+            ComputeTier.PHONE_COMPANION -> ProviderKind.PHONE_COMPANION
+            ComputeTier.CLOUD_REALTIME -> if (state.providerConfig.provider.tier == ComputeTier.CLOUD_REALTIME) {
+                state.providerConfig.provider
+            } else {
+                ProviderKind.OPENAI_REALTIME
+            }
+        }
+        return state.copy(
+            activeComputeTier = tier,
+            providerConfig = state.providerConfig.copy(provider = nextProvider),
+        )
+    }
+
+    fun updateHeadPose(state: HoloVoiceUiState, yawDeg: Float, pitchDeg: Float): HoloVoiceUiState {
+        val normYaw = anchorEngine.normalizeAngleDeg(yawDeg)
+        val clampedPitch = pitchDeg.coerceIn(-60f, 60f)
+        return recomputeProjections(state.copy(viewerYawDeg = normYaw, viewerPitchDeg = clampedPitch))
+    }
+
+    fun setViewerYaw(state: HoloVoiceUiState, yawDeg: Float): HoloVoiceUiState =
+        updateHeadPose(state, yawDeg, state.viewerPitchDeg)
 
     fun focusSpeakerInFov(state: HoloVoiceUiState, speakerId: String): HoloVoiceUiState {
         val speaker = state.speakers.firstOrNull { it.id == speakerId } ?: return state
@@ -177,8 +251,32 @@ class CaptionStateMachine(
     ): HoloVoiceUiState {
         if (!state.faceBoxAssistEnabled) return state
         val newAnchor = anchorEngine.anchorFromFaceBox(faceBox, state.viewerYawDeg)
+            .copy(anchorSource = "face_track")
         val updatedSpeakers = state.speakers.map { sp ->
             if (sp.id == speakerId && !sp.anchor.pinned) sp.copy(anchor = newAnchor) else sp
+        }
+        return recomputeProjections(state.copy(speakers = updatedSpeakers))
+    }
+
+    fun applyTrackedFaceAnchor(
+        state: HoloVoiceUiState,
+        speakerId: String,
+        anchor: SpatialAnchor3D,
+        faceTrackId: String? = null,
+    ): HoloVoiceUiState {
+        if (!state.faceBoxAssistEnabled) return state
+        val updatedSpeakers = state.speakers.map { sp ->
+            if (sp.id == speakerId && !sp.anchor.pinned) {
+                sp.copy(
+                    anchor = anchor.copy(
+                        pinned = false,
+                        anchorSource = "face_track",
+                        faceTrackId = faceTrackId ?: anchor.faceTrackId,
+                    ),
+                )
+            } else {
+                sp
+            }
         }
         return recomputeProjections(state.copy(speakers = updatedSpeakers))
     }
@@ -186,30 +284,68 @@ class CaptionStateMachine(
     fun pinSpeakerAtCurrentGaze(
         state: HoloVoiceUiState,
         speakerId: String,
-        headPitchDeg: Float = -5f,
+        headYawDeg: Float = state.viewerYawDeg,
+        headPitchDeg: Float = state.viewerPitchDeg,
         distanceM: Float = 1.65f,
         worldAnchorUuid: String? = null,
     ): HoloVoiceUiState {
         val pinnedAnchor = anchorEngine.pinAtGaze(
-            headYawDeg = state.viewerYawDeg,
+            headYawDeg = headYawDeg,
             headPitchDeg = headPitchDeg,
             distanceM = distanceM,
             worldAnchorUuid = worldAnchorUuid,
-        )
+        ).copy(anchorSource = "gaze_pin")
         val updatedSpeakers = state.speakers.map { sp ->
             if (sp.id == speakerId) sp.copy(anchor = pinnedAnchor) else sp
         }
+        val label = updatedSpeakers.firstOrNull { it.id == speakerId }?.name ?: speakerId
         return recomputeProjections(
             state.copy(
                 speakers = updatedSpeakers,
-                statusBanner = "Pinned ${updatedSpeakers.firstOrNull { it.id == speakerId }?.name ?: speakerId} at ${pinnedAnchor.azimuthDeg.toInt()}° (${String.format(java.util.Locale.US, "%.1f", pinnedAnchor.distanceM)}m)",
+                statusBanner = RuntimeStrings.pinnedSpeakerBanner(
+                    name = label,
+                    azimuthDeg = pinnedAnchor.azimuthDeg.toInt(),
+                    distanceText = String.format(Locale.US, "%.1f", pinnedAnchor.distanceM),
+                ),
             ),
         )
     }
 
+    /**
+     * Assigns a speaker to a radial meeting seat (e.g., 10 / 12 / 2 o'clock = -45° / 0° / +45°).
+     */
+    fun assignSpeakerSeat(
+        state: HoloVoiceUiState,
+        speakerId: String,
+        azimuthDeg: Float,
+        distanceM: Float = 1.65f,
+    ): HoloVoiceUiState {
+        val clampedDist = distanceM.coerceIn(1.0f, 3.5f)
+        val normAz = anchorEngine.normalizeAngleDeg(azimuthDeg)
+        val (x, y, z) = anchorEngine.sphericalToBillboardPosition(normAz, -4f, clampedDist)
+        val seatAnchor = SpatialAnchor3D(
+            azimuthDeg = normAz,
+            elevationDeg = -4f,
+            distanceM = clampedDist,
+            pinned = true,
+            x = x,
+            y = y,
+            z = z,
+            anchorSource = "radial_seat",
+        )
+        val updatedSpeakers = state.speakers.map { sp ->
+            if (sp.id == speakerId) sp.copy(anchor = seatAnchor) else sp
+        }
+        return recomputeProjections(state.copy(speakers = updatedSpeakers))
+    }
+
     fun unpinSpeaker(state: HoloVoiceUiState, speakerId: String): HoloVoiceUiState {
         val updatedSpeakers = state.speakers.map { sp ->
-            if (sp.id == speakerId) sp.copy(anchor = sp.anchor.copy(pinned = false, worldAnchorUuid = null)) else sp
+            if (sp.id == speakerId) {
+                sp.copy(anchor = sp.anchor.copy(pinned = false, worldAnchorUuid = null, anchorSource = "seat"))
+            } else {
+                sp
+            }
         }
         return recomputeProjections(state.copy(speakers = updatedSpeakers))
     }
@@ -217,7 +353,7 @@ class CaptionStateMachine(
     fun applyServerEvent(state: HoloVoiceUiState, event: HoloVoiceProtocol.ServerEvent): HoloVoiceUiState =
         when (event) {
             is HoloVoiceProtocol.ServerEvent.Snapshot -> {
-                val mergedSpeakers = if (event.speakers.isNotEmpty()) event.speakers else state.speakers
+                val mergedSpeakers = mergeSpeakersPreservingLocalVectors(state.speakers, event.speakers)
                 val finalized = event.segments.filter { it.isFinal }.takeLast(maxStoredSegments)
                 val partials = event.segments.filter { !it.isFinal }.associateBy { it.speakerId }
                 recomputeProjections(
@@ -225,7 +361,6 @@ class CaptionStateMachine(
                         speakers = mergedSpeakers,
                         segments = finalized,
                         activePartialBySpeaker = partials,
-                        providerConfig = state.providerConfig.copy(provider = event.provider),
                         latestSpeakerId = event.segments.lastOrNull()?.speakerId ?: state.latestSpeakerId,
                     ),
                 )
@@ -237,17 +372,19 @@ class CaptionStateMachine(
 
             is HoloVoiceProtocol.ServerEvent.ProviderStatus -> {
                 val status = when (event.status.lowercase()) {
-                    "demo" -> ConnectionStatus.DEMO_LOCAL
                     "error" -> ConnectionStatus.ERROR
                     "reconnecting" -> ConnectionStatus.RECONNECTING
                     else -> ConnectionStatus.CONNECTED
                 }
                 state.copy(
                     connectionStatus = status,
-                    providerConfig = state.providerConfig.copy(provider = event.provider),
                     statusBanner = event.message ?: state.statusBanner,
                 )
             }
+
+            is HoloVoiceProtocol.ServerEvent.ErrorEvent -> state.copy(
+                statusBanner = event.message,
+            )
 
             is HoloVoiceProtocol.ServerEvent.Pong,
             is HoloVoiceProtocol.ServerEvent.Unknown,
@@ -258,7 +395,6 @@ class CaptionStateMachine(
      * Ingests a rolling partial hypothesis or crisp locked final caption segment.
      */
     fun ingestCaption(state: HoloVoiceUiState, rawSegment: CaptionSegment): HoloVoiceUiState {
-        // Ensure speaker exists in registry and apply canonical name if locally renamed
         val existingSpeaker = state.speakers.firstOrNull { it.id == rawSegment.speakerId }
         val resolvedName = existingSpeaker?.name ?: rawSegment.speakerName
         val resolvedSelf = existingSpeaker?.isSelf ?: rawSegment.isSelf
@@ -269,13 +405,21 @@ class CaptionStateMachine(
         )
 
         val updatedSpeakers = if (existingSpeaker == null) {
-            val assignedColor = clusteringEngine.colorForSpeaker(segment.speakerId, state.speakers.size)
-            val defaultAzimuth = if (resolvedSelf) 0f else ((state.speakers.size * 22 - 30).toFloat()).coerceIn(-48f, 48f)
-            val newAnchor = segment.anchor ?: SpatialAnchor3D(
-                azimuthDeg = defaultAzimuth,
-                elevationDeg = -4f,
-                distanceM = 1.75f,
-            )
+            val interlocutorCount = state.speakers.count { !it.isSelf }
+            val assignedColor = clusteringEngine.colorForSpeaker(segment.speakerId, interlocutorCount)
+            val defaultAzimuth = if (resolvedSelf) 0f else seatAzimuthForIndex(interlocutorCount)
+            val newAnchor = segment.anchor ?: run {
+                val (x, y, z) = anchorEngine.sphericalToBillboardPosition(defaultAzimuth, -4f, 1.75f)
+                SpatialAnchor3D(
+                    azimuthDeg = defaultAzimuth,
+                    elevationDeg = -4f,
+                    distanceM = 1.75f,
+                    x = x,
+                    y = y,
+                    z = z,
+                    anchorSource = "auto_seat",
+                )
+            }
             state.speakers.map { it.copy(active = false) } + SpeakerProfile(
                 id = segment.speakerId,
                 name = resolvedName,
@@ -306,15 +450,34 @@ class CaptionStateMachine(
         val nextSegments = state.segments.toMutableList()
 
         if (segment.isFinal) {
-            nextPartials.remove(segment.speakerId)
-            val existingIdx = nextSegments.indexOfLast { it.utteranceId == segment.utteranceId }
-            if (existingIdx >= 0) {
-                nextSegments[existingIdx] = segment
+            // Preserve existing live partial translation until final translation arrives
+            val prevPartialTrans = nextPartials.remove(segment.speakerId)
+                ?.takeIf { it.utteranceId == segment.utteranceId }
+                ?.translation
+            val mergedFinal = if (segment.translation.isNullOrBlank() && !prevPartialTrans.isNullOrBlank()) {
+                segment.copy(translation = prevPartialTrans, translatedPartial = true)
             } else {
-                nextSegments.add(segment)
+                segment
+            }
+            val existingIdx = nextSegments.indexOfLast { it.utteranceId == mergedFinal.utteranceId }
+            if (existingIdx >= 0) {
+                nextSegments[existingIdx] = mergedFinal
+            } else {
+                nextSegments.add(mergedFinal)
             }
         } else {
-            nextPartials[segment.speakerId] = segment
+            val prev = nextPartials[segment.speakerId]
+            val mergedPartial = if (
+                segment.translation.isNullOrBlank() &&
+                prev != null &&
+                prev.utteranceId == segment.utteranceId &&
+                !prev.translation.isNullOrBlank()
+            ) {
+                segment.copy(translation = prev.translation, translatedPartial = true)
+            } else {
+                segment
+            }
+            nextPartials[segment.speakerId] = mergedPartial
         }
 
         return recomputeProjections(
@@ -325,6 +488,78 @@ class CaptionStateMachine(
                 latestSpeakerId = segment.speakerId,
             ),
         )
+    }
+
+    /**
+     * Attaches an asynchronous real-time clause-prefix or final translation to its matching segment.
+     */
+    fun attachTranslation(
+        state: HoloVoiceUiState,
+        utteranceId: String,
+        translation: String,
+        targetLang: String,
+        isPartial: Boolean,
+    ): HoloVoiceUiState {
+        if (translation.isBlank()) return state
+        var changed = false
+
+        val updatedPartials = state.activePartialBySpeaker.mapValues { (_, seg) ->
+            if (seg.utteranceId == utteranceId) {
+                changed = true
+                seg.copy(translation = translation, targetLang = targetLang, translatedPartial = isPartial)
+            } else {
+                seg
+            }
+        }
+
+        val updatedSegments = state.segments.map { seg ->
+            if (seg.utteranceId == utteranceId) {
+                changed = true
+                seg.copy(translation = translation, targetLang = targetLang, translatedPartial = isPartial)
+            } else {
+                seg
+            }
+        }
+
+        return if (changed) {
+            state.copy(activePartialBySpeaker = updatedPartials, segments = updatedSegments)
+        } else {
+            state
+        }
+    }
+
+    fun updateSpeakerCentroid(
+        state: HoloVoiceUiState,
+        speakerId: String,
+        speakerName: String,
+        centroid: List<Float>,
+        isSelf: Boolean = false,
+    ): HoloVoiceUiState {
+        if (centroid.isEmpty()) return state
+        val existing = state.speakers.firstOrNull { it.id == speakerId }
+        return if (existing != null) {
+            state.copy(
+                speakers = state.speakers.map { sp ->
+                    if (sp.id == speakerId) sp.copy(voiceprintVector = centroid) else sp
+                },
+            )
+        } else {
+            val interlocutorCount = state.speakers.count { !it.isSelf }
+            val color = clusteringEngine.colorForSpeaker(speakerId, interlocutorCount)
+            val az = if (isSelf) 0f else seatAzimuthForIndex(interlocutorCount)
+            val (x, y, z) = anchorEngine.sphericalToBillboardPosition(az, -4f, 1.75f)
+            val newSpeaker = SpeakerProfile(
+                id = speakerId,
+                name = speakerName,
+                role = if (isSelf) SpeakerRole.SELF else SpeakerRole.INTERLOCUTOR,
+                colorHex = color,
+                enrolled = false,
+                confidence = 0.80f,
+                anchor = SpatialAnchor3D(azimuthDeg = az, elevationDeg = -4f, distanceM = 1.75f, x = x, y = y, z = z),
+                voiceprintVector = centroid,
+            )
+            recomputeProjections(state.copy(speakers = state.speakers + newSpeaker))
+        }
     }
 
     fun upsertSpeaker(state: HoloVoiceUiState, speaker: SpeakerProfile): HoloVoiceUiState {
@@ -358,33 +593,6 @@ class CaptionStateMachine(
     fun toggleGalgameBacklog(state: HoloVoiceUiState): HoloVoiceUiState =
         state.copy(galgameBacklogOpen = !state.galgameBacklogOpen)
 
-    fun selectQuickReply(
-        state: HoloVoiceUiState,
-        choice: QuickReplyChoice,
-        nowMs: Long,
-    ): HoloVoiceUiState {
-        val self = state.selfSpeaker
-        val segment = CaptionSegment(
-            id = "self-reply-$nowMs",
-            utteranceId = "self-reply-$nowMs",
-            speakerId = self.id,
-            speakerName = self.name,
-            isSelf = true,
-            text = choice.replyText,
-            translation = choice.translation,
-            lang = "en",
-            targetLang = state.providerConfig.targetLang,
-            isFinal = true,
-            confidence = 0.99f,
-            emotion = choice.tone,
-            startMs = nowMs,
-            endMs = nowMs + 2200L,
-            anchor = self.anchor,
-        )
-        val memory = (listOf(choice.label) + state.rememberedQuickReplies.filterNot { it == choice.label }).take(6)
-        return ingestCaption(state.copy(rememberedQuickReplies = memory), segment)
-    }
-
     // ---- Feishu Calm Transcript Drawer Helpers ----
 
     fun toggleTranscriptDrawer(state: HoloVoiceUiState): HoloVoiceUiState =
@@ -414,24 +622,27 @@ class CaptionStateMachine(
 
     fun commitRenameSpeaker(state: HoloVoiceUiState): HoloVoiceUiState {
         val targetId = state.renameSpeakerId ?: return state
-        val cleaned = state.renameDraft.trim()
-        if (cleaned.isEmpty()) return state.copy(renameSpeakerId = null, renameDraft = "")
+        return renameSpeakerDirect(state, targetId, state.renameDraft)
+            .copy(renameSpeakerId = null, renameDraft = "")
+    }
+
+    fun renameSpeakerDirect(state: HoloVoiceUiState, speakerId: String, newName: String): HoloVoiceUiState {
+        val cleaned = newName.trim()
+        if (cleaned.isEmpty()) return state
         val updatedSpeakers = state.speakers.map { sp ->
-            if (sp.id == targetId) sp.copy(name = cleaned) else sp
+            if (sp.id == speakerId) sp.copy(name = cleaned, enrolled = sp.voiceprintVector.isNotEmpty() || sp.enrolled) else sp
         }
         val updatedSegments = state.segments.map { seg ->
-            if (seg.speakerId == targetId) seg.copy(speakerName = cleaned) else seg
+            if (seg.speakerId == speakerId) seg.copy(speakerName = cleaned) else seg
         }
         val updatedPartials = state.activePartialBySpeaker.mapValues { (k, seg) ->
-            if (k == targetId) seg.copy(speakerName = cleaned) else seg
+            if (k == speakerId) seg.copy(speakerName = cleaned) else seg
         }
         return state.copy(
             speakers = updatedSpeakers,
             segments = updatedSegments,
             activePartialBySpeaker = updatedPartials,
-            renameSpeakerId = null,
-            renameDraft = "",
-            statusBanner = "Renamed speaker to $cleaned",
+            statusBanner = RuntimeStrings.rememberedSpeakerBanner(cleaned),
         )
     }
 
@@ -453,7 +664,7 @@ class CaptionStateMachine(
     fun closeExportPreview(state: HoloVoiceUiState): HoloVoiceUiState =
         state.copy(exportPreviewFormat = null, exportPreviewContent = null)
 
-    // ---- 3-Second Voiceprint Onboarding Modal (CE-011) ----
+    // ---- Real >=2.5s VAD-Gated CAM++ Voiceprint Enrollment Modal ----
 
     fun openVoiceprintModal(state: HoloVoiceUiState): HoloVoiceUiState {
         val alreadyEnrolled = state.selfSpeaker.enrolled
@@ -462,6 +673,7 @@ class CaptionStateMachine(
                 open = true,
                 stage = if (alreadyEnrolled) VoiceprintStage.ENROLLED else VoiceprintStage.IDLE,
                 enrolledConfidence = if (alreadyEnrolled) state.selfSpeaker.confidence else 0f,
+                embeddingDim = state.selfSpeaker.voiceprintVector.size.takeIf { it > 0 } ?: SpeakerClusteringEngine.EMBEDDING_DIM,
             ),
             providerModal = state.providerModal.copy(open = false),
         )
@@ -473,28 +685,47 @@ class CaptionStateMachine(
                 open = true,
                 stage = VoiceprintStage.RECORDING,
                 elapsedMs = 0L,
+                voicedDurationMs = 0L,
+                vadActive = false,
                 waveformSamples = emptyList(),
                 errorMessage = null,
             ),
         )
 
-    fun updateVoiceprintProgress(state: HoloVoiceUiState, elapsedMs: Long, rms: Float): HoloVoiceUiState {
+    fun updateVoiceprintProgress(
+        state: HoloVoiceUiState,
+        voicedDurationMs: Long,
+        rms: Float,
+        vadActive: Boolean = true,
+    ): HoloVoiceUiState {
         val current = state.voiceprintModal
         if (current.stage != VoiceprintStage.RECORDING) return state
-        val samples = (current.waveformSamples + rms.coerceIn(0.05f, 1f)).takeLast(24)
+        val samples = (current.waveformSamples + rms.coerceIn(0.02f, 1f)).takeLast(24)
         return state.copy(
             voiceprintModal = current.copy(
-                elapsedMs = elapsedMs.coerceAtMost(current.targetDurationMs),
+                elapsedMs = voicedDurationMs.coerceAtMost(current.targetVoicedDurationMs),
+                voicedDurationMs = voicedDurationMs.coerceAtMost(current.targetVoicedDurationMs),
+                vadActive = vadActive,
                 currentRms = rms.coerceIn(0f, 1f),
                 waveformSamples = samples,
             ),
         )
     }
 
+    fun failVoiceprintEnrollment(state: HoloVoiceUiState, message: String): HoloVoiceUiState =
+        state.copy(
+            voiceprintModal = state.voiceprintModal.copy(
+                stage = VoiceprintStage.IDLE,
+                vadActive = false,
+                errorMessage = message,
+            ),
+            statusBanner = message,
+        )
+
     fun completeVoiceprintEnrollment(
         state: HoloVoiceUiState,
         embedding: List<Float>,
-        confidence: Float = 0.97f,
+        confidence: Float = 0.95f,
     ): HoloVoiceUiState {
         val updatedSpeakers = state.speakers.map { sp ->
             if (sp.isSelf) {
@@ -511,10 +742,14 @@ class CaptionStateMachine(
             speakers = updatedSpeakers,
             voiceprintModal = state.voiceprintModal.copy(
                 stage = VoiceprintStage.ENROLLED,
-                elapsedMs = state.voiceprintModal.targetDurationMs,
+                elapsedMs = state.voiceprintModal.targetVoicedDurationMs,
+                voicedDurationMs = state.voiceprintModal.targetVoicedDurationMs,
+                vadActive = false,
                 enrolledConfidence = confidence.coerceIn(0.75f, 0.99f),
+                embeddingDim = embedding.size,
+                errorMessage = null,
             ),
-            statusBanner = "My Voice enrolled (${(confidence * 100).toInt()}% confidence)",
+            statusBanner = RuntimeStrings.voiceEnrolledBanner(embedding.size, (confidence * 100).toInt()),
         )
     }
 
@@ -525,14 +760,14 @@ class CaptionStateMachine(
         return state.copy(
             speakers = updatedSpeakers,
             voiceprintModal = VoiceprintOnboardingState(open = true, stage = VoiceprintStage.IDLE),
-            statusBanner = "Self voiceprint cleared",
+            statusBanner = RuntimeStrings.voiceClearedBanner(),
         )
     }
 
     fun closeVoiceprintModal(state: HoloVoiceUiState): HoloVoiceUiState =
         state.copy(voiceprintModal = state.voiceprintModal.copy(open = false))
 
-    // ---- Provider & Audio Settings Modal (CE-011) ----
+    // ---- Provider, Compute Tier & Translation Settings Modal ----
 
     fun openProviderModal(state: HoloVoiceUiState): HoloVoiceUiState {
         val cfg = state.providerConfig
@@ -541,10 +776,20 @@ class CaptionStateMachine(
                 open = true,
                 draftDaemonUrl = cfg.daemonUrl,
                 draftProvider = cfg.provider,
+                draftAudioSourceMode = cfg.audioSourceMode,
+                draftAutoRouteComputeTier = cfg.autoRouteComputeTier,
                 draftTargetLang = cfg.targetLang,
                 draftBilingual = cfg.bilingualEnabled,
                 draftStereoSplit = cfg.dualChannelStereoSplit,
                 draftPairingToken = cfg.pairingToken,
+                draftPairingCode = "",
+                draftPhoneCompanionUrl = cfg.phoneCompanionUrl,
+                draftTranslationBackend = cfg.translationBackend,
+                draftTranslationEndpoint = cfg.translationEndpoint,
+                draftTranslationModel = cfg.translationModel,
+                draftTranslationApiKey = cfg.translationApiKey,
+                draftCloudApiKey = cfg.cloudApiKey,
+                draftCloudAppKey = cfg.cloudAppKey,
                 validationError = null,
             ),
             voiceprintModal = state.voiceprintModal.copy(open = false),
@@ -559,26 +804,45 @@ class CaptionStateMachine(
     fun applyProviderModal(state: HoloVoiceUiState): HoloVoiceUiState {
         val draft = state.providerModal
         val cleanedUrl = draft.draftDaemonUrl.trim().trimEnd('/')
-        if (draft.draftProvider != ProviderKind.DEMO &&
+        val needsDaemonUrl = draft.draftProvider == ProviderKind.MAC_LAN_DAEMON ||
+            (draft.draftProvider.tier == ComputeTier.CLOUD_REALTIME && draft.draftCloudApiKey.isBlank())
+
+        if (needsDaemonUrl &&
             !(cleanedUrl.startsWith("http://") || cleanedUrl.startsWith("https://") || cleanedUrl.startsWith("ws://") || cleanedUrl.startsWith("wss://"))
         ) {
             return state.copy(
-                providerModal = draft.copy(validationError = "Enter a valid http(s) or ws(s) daemon URL"),
+                providerModal = draft.copy(validationError = RuntimeStrings.invalidDaemonUrlError()),
             )
         }
+
         val nextConfig = state.providerConfig.copy(
             daemonUrl = cleanedUrl.ifEmpty { "http://127.0.0.1:9488" },
             provider = draft.draftProvider,
+            audioSourceMode = draft.draftAudioSourceMode,
+            autoRouteComputeTier = draft.draftAutoRouteComputeTier,
             targetLang = draft.draftTargetLang,
             bilingualEnabled = draft.draftBilingual,
             dualChannelStereoSplit = draft.draftStereoSplit,
             pairingToken = draft.draftPairingToken.trim(),
+            phoneCompanionUrl = draft.draftPhoneCompanionUrl.trim(),
+            translationBackend = draft.draftTranslationBackend,
+            translationEndpoint = draft.draftTranslationEndpoint.trim(),
+            translationModel = draft.draftTranslationModel.trim(),
+            translationApiKey = draft.draftTranslationApiKey.trim(),
+            cloudApiKey = draft.draftCloudApiKey.trim(),
+            cloudAppKey = draft.draftCloudAppKey.trim(),
         )
+        val nextStatus = when (draft.draftProvider) {
+            ProviderKind.ON_DEVICE_SHERPA -> if (state.modelStatus.ready) ConnectionStatus.ON_DEVICE_READY else ConnectionStatus.ON_DEVICE_MODELS_MISSING
+            else -> ConnectionStatus.CONNECTING
+        }
         return state.copy(
             providerConfig = nextConfig,
-            connectionStatus = if (draft.draftProvider == ProviderKind.DEMO) ConnectionStatus.DEMO_LOCAL else ConnectionStatus.CONNECTING,
+            activeComputeTier = draft.draftProvider.tier,
+            audioSourceMode = draft.draftAudioSourceMode,
+            connectionStatus = nextStatus,
             providerModal = draft.copy(open = false, validationError = null),
-            statusBanner = "Provider switched to ${draft.draftProvider.displayName}",
+            statusBanner = RuntimeStrings.computeTierSwitchedBanner(draft.draftProvider.tier, draft.draftProvider.displayName),
         )
     }
 
@@ -593,5 +857,30 @@ class CaptionStateMachine(
             sp.id to anchorEngine.projectSpeaker(sp, state.viewerYawDeg)
         }
         return state.copy(projections = projected)
+    }
+
+    private fun mergeSpeakersPreservingLocalVectors(
+        existing: List<SpeakerProfile>,
+        incoming: List<SpeakerProfile>,
+    ): List<SpeakerProfile> {
+        if (incoming.isEmpty()) return existing
+        val existingById = existing.associateBy { it.id }
+        val merged = incoming.map { sp ->
+            val local = existingById[sp.id]
+            if (local != null && sp.voiceprintVector.isEmpty() && local.voiceprintVector.isNotEmpty()) {
+                sp.copy(voiceprintVector = local.voiceprintVector, enrolled = sp.enrolled || local.enrolled)
+            } else {
+                sp
+            }
+        }
+        return if (merged.any { it.isSelf }) merged else listOf(existing.firstOrNull { it.isSelf } ?: SpeakerClusteringEngine.defaultSelfSpeaker()) + merged
+    }
+
+    private fun seatAzimuthForIndex(interlocutorIndex: Int): Float = when (interlocutorIndex % 5) {
+        0 -> 0f
+        1 -> -30f
+        2 -> 30f
+        3 -> -52f
+        else -> 52f
     }
 }

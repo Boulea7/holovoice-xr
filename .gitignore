@@ -16,8 +16,12 @@ dist/
 build/
 out/
 release-artifacts/
-holovoice-daemon
+/holovoice-daemon
 holovoice-daemon-*
+*.onnx
+*.gguf
+*.tar.bz2
+tailcat.addr
 
 # Captures & demo recordings (keep Android launcher PNG resources tracked!)
 captures/

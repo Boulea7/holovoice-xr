@@ -22,6 +22,8 @@ type CaptionSegment struct {
 	SpeakerID   string            `json:"speaker_id"`
 	SpeakerName string            `json:"speaker_name"`
 	IsSelf      bool              `json:"is_self"`
+	SourceRole  string            `json:"source_role,omitempty"`
+	ComputeTier string            `json:"compute_tier,omitempty"`
 	Text        string            `json:"text"`
 	Translation string            `json:"translation,omitempty"`
 	Lang        string            `json:"lang"`
@@ -49,11 +51,14 @@ type Event struct {
 
 // RuntimeConfig holds live non-secret daemon configuration.
 type RuntimeConfig struct {
-	Provider     string `json:"provider"`
-	TargetLang   string `json:"target_lang"`
-	Bilingual    bool   `json:"bilingual"`
-	VADMode      string `json:"vad_mode"`
-	SampleRateHz int    `json:"sample_rate_hz"`
+	Provider       string `json:"provider"`
+	TargetLang     string `json:"target_lang"`
+	Bilingual      bool   `json:"bilingual"`
+	VADMode        string `json:"vad_mode"`
+	SampleRateHz   int    `json:"sample_rate_hz"`
+	Translator     string `json:"translator,omitempty"`
+	TranslateURL   string `json:"translate_url,omitempty"`
+	TranslateModel string `json:"translate_model,omitempty"`
 }
 
 // TranscriptFilter filters stored transcript segments for search and export.

@@ -1253,6 +1253,215 @@
   font-weight: 600;
   color: var(--sp-text-primary);
   pointer-events: none;
+  animation: hv-fade-slide-in 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hv-status-dot.offline {
+  background: rgba(148, 163, 184, 0.72);
+  box-shadow: none;
+}
+
+.hv-tier-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: var(--sp-radius-pill);
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(125, 211, 252, 0.34);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--sp-text-primary);
+  white-space: nowrap;
+}
+
+.hv-mode-pill-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.hv-radial-panel {
+  position: absolute;
+  top: 92px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 25;
+  width: min(760px, calc(100% - 48px));
+  padding: 18px 22px;
+  border-radius: var(--sp-radius-outer);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  animation: hv-fade-slide-in 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hv-radial-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.hv-radial-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--sp-text-primary);
+}
+
+.hv-radial-speakers,
+.hv-radial-seats {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.hv-setup-wrap {
+  position: absolute;
+  inset: 96px 24px 128px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+}
+
+.hv-setup-card {
+  width: min(740px, 100%);
+  padding: 28px 32px;
+  border-radius: var(--sp-radius-outer);
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  animation: hv-fade-slide-in 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hv-setup-header {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.hv-setup-title {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--sp-text-primary);
+}
+
+.hv-setup-subtitle {
+  margin: 0;
+  font-size: 16px;
+  color: var(--sp-text-secondary);
+  line-height: 1.5;
+}
+
+.hv-setup-steps {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+}
+
+.hv-setup-step {
+  padding: 14px 18px;
+  border-radius: var(--sp-radius-inner);
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(215, 232, 255, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hv-setup-step-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--sp-text-primary);
+}
+
+.hv-setup-step-desc {
+  margin: 0;
+  font-size: 14px;
+  color: var(--sp-text-secondary);
+}
+
+.hv-setup-code {
+  display: block;
+  padding: 10px 14px;
+  border-radius: var(--sp-radius-chip);
+  background: rgba(8, 13, 24, 0.52);
+  border: 1px solid rgba(125, 211, 252, 0.24);
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-size: 14px;
+  color: #bae6fd;
+  overflow-x: auto;
+}
+
+.hv-setup-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-gap-min);
+  flex-wrap: wrap;
+}
+
+.hv-caption-foot-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.hv-peripheral-hud-row {
+  position: absolute;
+  left: 24px;
+  right: 24px;
+  bottom: 132px;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.hv-peripheral-card {
+  width: min(380px, 100%);
+  animation: hv-fade-slide-in 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hv-speaker-anchor {
+  transition:
+    left 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    top 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hv-speaker-anchor.speaking .hv-caption-card {
+  box-shadow:
+    0 0 0 1.5px var(--speaker-color, #56c2ff),
+    0 24px 56px rgba(4, 8, 18, 0.52);
+}
+
+@keyframes hv-fade-slide-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 @media (max-width: 960px) {

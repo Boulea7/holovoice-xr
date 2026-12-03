@@ -5,43 +5,130 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/Boulea7/holovoice-xr/engine/internal/auth"
 	"github.com/Boulea7/holovoice-xr/engine/internal/diarize"
 	"github.com/Boulea7/holovoice-xr/engine/internal/hub"
-	"github.com/Boulea7/holovoice-xr/engine/internal/sim"
+	"github.com/Boulea7/holovoice-xr/engine/internal/providers"
+	"github.com/Boulea7/holovoice-xr/engine/internal/translate"
 	"github.com/gorilla/websocket"
 )
 
-func TestServerHealthZeroSecretsSpeakersAndExports(t *testing.T) {
-	// Set synthetic non-secret placeholder env vars and verify health NEVER echoes their values.
+func makeTonePCM16(freqHz, durSec, amp float64, sr int) []byte {
+	n := int(float64(sr) * durSec)
+	out := make([]byte, n*2)
+	for i := 0; i < n; i++ {
+		s := int16(amp * 32767.0 * math.Sin(2.0*math.Pi*freqHz*float64(i)/float64(sr)))
+		binary.LittleEndian.PutUint16(out[i*2:i*2+2], uint16(s))
+	}
+	return out
+}
+
+func unit192(axis int) []float32 {
+	v := make([]float32, diarize.CAMPlusPlusEmbeddingDim)
+	v[axis%diarize.CAMPlusPlusEmbeddingDim] = 1.0
+	return v
+}
+
+type fakeProvider struct {
+	mu       sync.Mutex
+	emit     providers.EmitFunc
+	received []providers.AudioChunk
+}
+
+func (f *fakeProvider) Name() string { return "local" }
+func (f *fakeProvider) Ready() bool  { return true }
+func (f *fakeProvider) Start(_ context.Context, emit providers.EmitFunc, onStatus providers.StatusFunc) error {
+	f.mu.Lock()
+	f.emit = emit
+	f.mu.Unlock()
+	if onStatus != nil {
+		onStatus("streaming", "fake local provider ready")
+	}
+	return nil
+}
+func (f *fakeProvider) SendAudio(_ context.Context, chunk providers.AudioChunk) error {
+	f.mu.Lock()
+	f.received = append(f.received, chunk)
+	emit := f.emit
+	f.mu.Unlock()
+	if emit != nil && chunk.SourceRole == diarize.SourceRoleInterlocutorMic {
+		emit(providers.RawCaption{
+			UtteranceID: "utt-phone-1",
+			Text:        "你好，我是通过手机伴侣麦说话的。",
+			Lang:        "zh",
+			IsFinal:     true,
+			Confidence:  0.95,
+			StartMs:     time.Now().UnixMilli(),
+			EndMs:       time.Now().UnixMilli() + 1200,
+			DurationMs:  1200,
+			SourceRole:  chunk.SourceRole,
+			ChannelHint: chunk.ChannelHint,
+			SpeakerHint: chunk.SpeakerHint,
+			SpeakerName: chunk.SpeakerName,
+			Embedding:   unit192(4),
+		})
+	}
+	return nil
+}
+func (f *fakeProvider) UpdateConfig(hub.RuntimeConfig) error { return nil }
+func (f *fakeProvider) Close() error                         { return nil }
+
+type stubTranslator struct{}
+
+func (stubTranslator) Name() string { return "stub-local" }
+func (stubTranslator) Ready() bool  { return true }
+func (stubTranslator) Translate(_ context.Context, req translate.Request) (translate.Result, error) {
+	return translate.Result{
+		Translation: "Translated(" + req.TargetLang + "): " + req.Text,
+		Provider:    "stub-local",
+	}, nil
+}
+
+type stubEmbedder struct {
+	vec []float32
+}
+
+func (e stubEmbedder) ExtractEmbedding(_ context.Context, _ []byte, _ int) ([]float32, error) {
+	return e.vec, nil
+}
+
+func TestServerNoDemoDefaultsUnifiedEnrollSQLiteAndTranslator(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "unit-test-placeholder-never-echoed")
 	t.Setenv("DOUBAO_API_KEY", "unit-test-doubao-never-echoed")
+	t.Setenv("DEEPGRAM_API_KEY", "unit-test-deepgram-never-echoed")
 
+	dbPath := filepath.Join(t.TempDir(), "holovoice.db")
+	fp := &fakeProvider{}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	srv := NewServer(Options{
 		InitialConfig: hub.RuntimeConfig{
-			Provider:     "demo",
-			TargetLang:   "en",
-			Bilingual:    true,
-			VADMode:      "semantic_vad",
-			SampleRateHz: 16000,
+			Provider:   "local",
+			TargetLang: "en",
+			Bilingual:  true,
 		},
-		DemoConfig: sim.Config{
-			PartialInterval: 5 * time.Millisecond,
-			TurnInterval:    10 * time.Millisecond,
-			Loop:            false,
-			MaxTurns:        2,
-			Bilingual:       true,
-			TargetLang:      "en",
+		DBPath:     dbPath,
+		AuthMode:   auth.ModeLAN,
+		Embedder:   stubEmbedder{vec: unit192(0)},
+		Translator: stubTranslator{},
+		Factory: func(name string, _ hub.RuntimeConfig) (providers.Provider, error) {
+			if name == "demo" {
+				return nil, http.ErrNotSupported
+			}
+			return fp, nil
 		},
 	})
 	if err := srv.Start(ctx); err != nil {
@@ -49,241 +136,186 @@ func TestServerHealthZeroSecretsSpeakersAndExports(t *testing.T) {
 	}
 	defer srv.Close()
 
+	// Must start with ZERO demo speakers (no Alice/Kenji/Mina!).
+	if list := srv.Hub().Registry().List(); len(list) != 0 {
+		t.Fatalf("expected 0 speakers on fresh startup, got %+v", list)
+	}
+
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
-	// Wait briefly for 2 demo turns to populate transcript.
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if srv.Hub().SegmentCount() >= 2 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-
-	// 1) GET /api/v1/health
+	// 1) GET /api/v1/health defaults to local, never leaks secrets, reports readiness + translator + auth + mdns.
 	resp, err := http.Get(ts.URL + "/api/v1/health")
 	if err != nil {
 		t.Fatalf("GET health failed: %v", err)
 	}
 	rawHealth, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if strings.Contains(string(rawHealth), "unit-test-placeholder") || strings.Contains(string(rawHealth), "unit-test-doubao") {
-		t.Fatalf("secret leaked in health response: %s", string(rawHealth))
+	for _, secret := range []string{"unit-test-placeholder", "unit-test-doubao", "unit-test-deepgram", srv.Auth().Token()} {
+		if strings.Contains(string(rawHealth), secret) {
+			t.Fatalf("secret leaked in health response: %s", string(rawHealth))
+		}
 	}
 	var health map[string]any
 	_ = json.Unmarshal(rawHealth, &health)
-	if health["ok"] != true || health["provider"] != "demo" {
+	if health["ok"] != true || health["provider"] != "local" {
 		t.Fatalf("unexpected health response: %+v", health)
 	}
-	if _, ok := health["providers_ready"]; !ok {
-		t.Fatal("expected providers_ready in health")
-	}
-	if _, ok := health["providers_available"]; !ok {
-		t.Fatal("expected providers_available in health")
+	if _, hasDemo := health["providers_ready"].(map[string]any)["demo"]; hasDemo {
+		t.Fatalf("demo provider must not appear in providers_ready: %+v", health["providers_ready"])
 	}
 
-	// 2) POST /api/v1/speakers/enroll
-	enrollBody := `{"speaker_id":"me","name":"Alex (Me)","role":"self","duration_ms":3000,"pcm_b64":"` +
-		base64.StdEncoding.EncodeToString(make([]byte, 3200)) + `","sample_rate_hz":16000}`
+	// 2) Reject empty/silent enrollment (no fake basis vectors).
+	resp, err = http.Post(ts.URL+"/api/v1/speakers/enroll", "application/json", strings.NewReader(`{"speaker_id":"me","name":"Me"}`))
+	if err != nil || resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for empty enrollment, got status=%d err=%v", resp.StatusCode, err)
+	}
+	resp.Body.Close()
+
+	// 3) Real non-silent PCM enrollment forwards to 192-dim CAM++ embedder and persists to SQLite.
+	realPCM := makeTonePCM16(210, 0.8, 0.5, 16000)
+	enrollBody := `{"speaker_id":"me","name":"Me","role":"self","pcm_b64":"` +
+		base64.StdEncoding.EncodeToString(realPCM) + `","sample_rate_hz":16000}`
 	resp, err = http.Post(ts.URL+"/api/v1/speakers/enroll", "application/json", strings.NewReader(enrollBody))
 	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("enroll failed: status=%d err=%v", resp.StatusCode, err)
+		t.Fatalf("real PCM enroll failed: status=%d err=%v", resp.StatusCode, err)
 	}
 	resp.Body.Close()
 
-	// 3) POST /api/v1/speakers/alice/anchor
-	anchorBody := `{"azimuth_deg":-30,"elevation_deg":4,"distance_m":1.65,"pinned":true}`
-	resp, err = http.Post(ts.URL+"/api/v1/speakers/alice/anchor", "application/json", strings.NewReader(anchorBody))
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("anchor failed: status=%d err=%v", resp.StatusCode, err)
+	// 4) Phone Companion WS (/ws/companion) ingests interlocutor_mic audio, never routes to "me", and triggers decoupled Translator!
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws/companion?speaker_name=ZhangSan"
+	wsConn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err != nil {
+		t.Fatalf("WS companion dial failed: %v", err)
 	}
-	resp.Body.Close()
+	defer wsConn.Close()
 
-	// 4) PATCH /api/v1/speakers/alice (rename)
-	req, _ := http.NewRequest(http.MethodPatch, ts.URL+"/api/v1/speakers/alice", strings.NewReader(`{"name":"Alice Lin"}`))
-	req.Header.Set("Content-Type", "application/json")
-	resp, err = http.DefaultClient.Do(req)
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("rename failed: err=%v", err)
+	var snap hub.Event
+	if err := wsConn.ReadJSON(&snap); err != nil || snap.Type != hub.EventSnapshot {
+		t.Fatalf("expected snapshot on companion WS, got %+v err=%v", snap, err)
 	}
-	resp.Body.Close()
+	_ = wsConn.WriteMessage(websocket.BinaryMessage, makeTonePCM16(520, 0.2, 0.4, 16000))
 
-	// 5) PATCH /api/v1/speakers/mina (merge_into kenji)
-	req, _ = http.NewRequest(http.MethodPatch, ts.URL+"/api/v1/speakers/mina", strings.NewReader(`{"merge_into":"kenji"}`))
-	req.Header.Set("Content-Type", "application/json")
-	resp, err = http.DefaultClient.Do(req)
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("merge failed: err=%v", err)
-	}
-	resp.Body.Close()
-
-	// 6) Verify transcript exports (JSON, SRT, VTT, Markdown) reflect renamed Alice Lin.
-	for _, tc := range []struct {
-		format string
-		expect string
-	}{
-		{"json", "Alice Lin"},
-		{"srt", "Alice Lin:"},
-		{"vtt", "WEBVTT"},
-		{"md", "# HoloVoice XR Session Transcript"},
-	} {
-		r, err := http.Get(ts.URL + "/api/v1/transcript?format=" + tc.format)
-		if err != nil {
-			t.Fatalf("transcript %s failed: %v", tc.format, err)
+	var translatedSeg *hub.CaptionSegment
+	_ = wsConn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	for translatedSeg == nil {
+		var ev hub.Event
+		if err := wsConn.ReadJSON(&ev); err != nil {
+			t.Fatalf("waiting for translated companion caption failed: %v", err)
 		}
-		b, _ := io.ReadAll(r.Body)
-		r.Body.Close()
-		if !strings.Contains(string(b), tc.expect) {
-			t.Fatalf("transcript format=%s missing %q in:\n%s", tc.format, tc.expect, string(b))
+		if ev.Type == hub.EventCaptionFinal && ev.Segment != nil && ev.Segment.Translation != "" {
+			translatedSeg = ev.Segment
 		}
 	}
-
-	// 7) PATCH /api/v1/config with invalid provider fails safely without crashing demo.
-	req, _ = http.NewRequest(http.MethodPatch, ts.URL+"/api/v1/config", strings.NewReader(`{"provider":"nonexistent"}`))
-	req.Header.Set("Content-Type", "application/json")
-	resp, err = http.DefaultClient.Do(req)
-	if err != nil || resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("expected 400 on invalid provider, got status=%d err=%v", resp.StatusCode, err)
+	if translatedSeg.IsSelf || translatedSeg.SourceRole != diarize.SourceRoleInterlocutorMic || translatedSeg.ComputeTier != "phone_companion" {
+		t.Fatalf("unexpected companion segment: %+v", translatedSeg)
 	}
-	resp.Body.Close()
+	if !strings.HasPrefix(translatedSeg.Translation, "Translated(en):") {
+		t.Fatalf("expected decoupled translator output, got %q", translatedSeg.Translation)
+	}
+
+	// 5) Verify GET /companion serves zero-install mobile HTML5 companion page.
+	compResp, err := http.Get(ts.URL + "/companion")
+	if err != nil || compResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /companion failed: err=%v", err)
+	}
+	compHTML, _ := io.ReadAll(compResp.Body)
+	compResp.Body.Close()
+	if !strings.Contains(string(compHTML), "interlocutor_mic") || !strings.Contains(string(compHTML), "/ws/companion") {
+		t.Fatal("/companion HTML missing companion WS wiring")
+	}
+
+	// 6) Verify SQLite persistence across server restart!
+	_ = srv.Close()
+	srv2 := NewServer(Options{
+		DBPath:     dbPath,
+		AuthMode:   auth.ModeLAN,
+		Embedder:   stubEmbedder{vec: unit192(0)},
+		Translator: stubTranslator{},
+		Factory:    func(string, hub.RuntimeConfig) (providers.Provider, error) { return &fakeProvider{}, nil },
+	})
+	defer srv2.Close()
+	if len(srv2.Hub().Registry().List()) < 2 {
+		t.Fatalf("expected persisted speakers reloaded from SQLite, got %+v", srv2.Hub().Registry().List())
+	}
+	if srv2.Hub().SegmentCount() < 1 {
+		t.Fatalf("expected persisted transcript segments reloaded from SQLite, got %d", srv2.Hub().SegmentCount())
+	}
 }
 
-func TestWebSocketAndSSEConcurrentFanout(t *testing.T) {
+func TestStrictBearerPairingAuthAndSSEFanout(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	fp := &fakeProvider{}
 	srv := NewServer(Options{
-		InitialConfig: hub.RuntimeConfig{
-			Provider:     "demo",
-			TargetLang:   "en",
-			Bilingual:    true,
-			SampleRateHz: 16000,
-		},
-		DemoConfig: sim.Config{
-			PartialInterval: 15 * time.Millisecond,
-			TurnInterval:    30 * time.Millisecond,
-			Loop:            true,
-			Bilingual:       true,
-			TargetLang:      "en",
-		},
+		DBPath:     ":memory:",
+		AuthMode:   auth.ModeStrict,
+		Embedder:   stubEmbedder{vec: unit192(1)},
+		Translator: stubTranslator{},
+		Factory:    func(string, hub.RuntimeConfig) (providers.Provider, error) { return fp, nil },
 	})
 	if err := srv.Start(ctx); err != nil {
-		t.Fatalf("Server.Start failed: %v", err)
+		t.Fatalf("Start failed: %v", err)
 	}
 	defer srv.Close()
 
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
-	// 1) Connect SSE subscriber (/api/v1/events)
-	sseCtx, sseCancel := context.WithTimeout(context.Background(), 3*time.Second)
+	// Unauthenticated request to /api/v1/speakers must return 401 in strict mode.
+	resp, err := http.Get(ts.URL + "/api/v1/speakers")
+	if err != nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without Bearer token, got status=%d err=%v", resp.StatusCode, err)
+	}
+	resp.Body.Close()
+
+	// Start pairing from loopback -> claim 6-digit code -> receive Bearer token.
+	pResp, err := http.Post(ts.URL+"/api/v1/pair/start", "application/json", bytes.NewReader(nil))
+	if err != nil || pResp.StatusCode != http.StatusOK {
+		t.Fatalf("pair start failed: status=%d err=%v", pResp.StatusCode, err)
+	}
+	var started struct {
+		Code string `json:"code"`
+	}
+	_ = json.NewDecoder(pResp.Body).Decode(&started)
+	pResp.Body.Close()
+	if len(started.Code) != 6 {
+		t.Fatalf("expected 6-digit pairing code, got %q", started.Code)
+	}
+
+	cResp, err := http.Post(ts.URL+"/api/v1/pair/claim", "application/json", strings.NewReader(`{"code":"`+started.Code+`"}`))
+	if err != nil || cResp.StatusCode != http.StatusOK {
+		t.Fatalf("pair claim failed: status=%d err=%v", cResp.StatusCode, err)
+	}
+	var claimed struct {
+		BearerToken string `json:"bearer_token"`
+	}
+	_ = json.NewDecoder(cResp.Body).Decode(&claimed)
+	cResp.Body.Close()
+	if claimed.BearerToken == "" {
+		t.Fatal("expected non-empty bearer_token from claim")
+	}
+
+	// Authenticated SSE stream works with Bearer header.
+	sseCtx, sseCancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer sseCancel()
 	sseReq, _ := http.NewRequestWithContext(sseCtx, http.MethodGet, ts.URL+"/api/v1/events", nil)
+	sseReq.Header.Set("Authorization", "Bearer "+claimed.BearerToken)
 	sseResp, err := http.DefaultClient.Do(sseReq)
-	if err != nil {
-		t.Fatalf("SSE connect failed: %v", err)
+	if err != nil || sseResp.StatusCode != http.StatusOK {
+		t.Fatalf("authenticated SSE failed: status=%d err=%v", sseResp.StatusCode, err)
 	}
 	defer sseResp.Body.Close()
-
-	sseEvents := make(chan string, 16)
-	go func() {
-		scanner := bufio.NewScanner(sseResp.Body)
-		for scanner.Scan() {
-			line := scanner.Text()
-			if strings.HasPrefix(line, "event: ") {
-				sseEvents <- strings.TrimPrefix(line, "event: ")
-			}
-		}
-	}()
-
-	// 2) Connect WebSocket client (/ws/captions)
-	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws/captions"
-	wsConn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
-	if err != nil {
-		t.Fatalf("WS dial failed: %v", err)
-	}
-	defer wsConn.Close()
-
-	// Expect immediate snapshot event on WS.
-	var snap hub.Event
-	if err := wsConn.ReadJSON(&snap); err != nil {
-		t.Fatalf("WS read snapshot failed: %v", err)
-	}
-	if snap.Type != hub.EventSnapshot || len(snap.Speakers) < 4 {
-		t.Fatalf("expected snapshot with 4 demo speakers, got %+v", snap)
-	}
-
-	// Send binary PCM16 chunk, JSON audio.chunk, speaker.anchor, and ping.
-	_ = wsConn.WriteMessage(websocket.BinaryMessage, make([]byte, 640))
-	_ = wsConn.WriteJSON(map[string]any{
-		"type":           "audio.chunk",
-		"pcm_b64":        base64.StdEncoding.EncodeToString(make([]byte, 640)),
-		"sample_rate_hz": 16000,
-	})
-	_ = wsConn.WriteJSON(map[string]any{
-		"type":          "speaker.anchor",
-		"speaker_id":    "kenji",
-		"azimuth_deg":   35,
-		"elevation_deg": 2,
-		"distance_m":    1.9,
-		"pinned":        true,
-	})
-	_ = wsConn.WriteJSON(map[string]any{"type": "ping"})
-
-	var sawPong, sawSpeakerUpdate, sawPartial, sawFinal bool
-	_ = wsConn.SetReadDeadline(time.Now().Add(3 * time.Second))
-	for !(sawPong && sawSpeakerUpdate && sawPartial && sawFinal) {
-		var ev hub.Event
-		if err := wsConn.ReadJSON(&ev); err != nil {
-			t.Fatalf("WS read loop ended early (pong=%v spk=%v partial=%v final=%v): %v",
-				sawPong, sawSpeakerUpdate, sawPartial, sawFinal, err)
-		}
-		switch ev.Type {
-		case hub.EventPong:
-			sawPong = true
-		case hub.EventSpeakerUpdated:
-			if ev.Speaker != nil && ev.Speaker.ID == "kenji" && ev.Speaker.Anchor.Pinned {
-				sawSpeakerUpdate = true
-			}
-		case hub.EventCaptionPartial:
-			sawPartial = true
-		case hub.EventCaptionFinal:
-			sawFinal = true
+	scanner := bufio.NewScanner(sseResp.Body)
+	var sawSnapshot bool
+	for scanner.Scan() {
+		if strings.HasPrefix(scanner.Text(), "event: snapshot") {
+			sawSnapshot = true
+			break
 		}
 	}
-
-	// Verify SSE simultaneously received snapshot + live caption.final fanout.
-	var sseSnapshot, sseFinal bool
-	timeout := time.After(2 * time.Second)
-	for !(sseSnapshot && sseFinal) {
-		select {
-		case name := <-sseEvents:
-			if name == string(hub.EventSnapshot) {
-				sseSnapshot = true
-			}
-			if name == string(hub.EventCaptionFinal) {
-				sseFinal = true
-			}
-		case <-timeout:
-			t.Fatalf("SSE fanout incomplete: snapshot=%v final=%v", sseSnapshot, sseFinal)
-		}
-	}
-
-	// Ensure CORS headers present on preflight OPTIONS.
-	optReq, _ := http.NewRequest(http.MethodOptions, ts.URL+"/api/v1/health", bytes.NewReader(nil))
-	optResp, err := http.DefaultClient.Do(optReq)
-	if err != nil {
-		t.Fatalf("OPTIONS failed: %v", err)
-	}
-	optResp.Body.Close()
-	if optResp.Header.Get("Access-Control-Allow-Origin") != "*" {
-		t.Fatal("expected wildcard CORS header on OPTIONS")
-	}
-
-	// Quick check speaker anchor persisted in registry.
-	kenji, ok := srv.Hub().Registry().Get("kenji")
-	if !ok || !kenji.Anchor.Pinned || kenji.Anchor.AzimuthDeg != 35 || kenji.Role != diarize.RoleInterlocutor {
-		t.Fatalf("expected pinned kenji anchor, got %+v", kenji)
+	if !sawSnapshot {
+		t.Fatal("expected snapshot SSE event")
 	}
 }

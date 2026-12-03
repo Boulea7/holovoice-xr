@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { captureVoiceprintSample } from '../engine/audioCapture'
+import {
+  captureVoiceprintSample,
+  MicrophoneUnavailableError,
+} from '../engine/audioCapture'
+import type { Locale, Translations } from '../i18n'
 import type {
   ConnectionState,
   DaemonHealth,
@@ -10,77 +14,85 @@ import type {
 
 interface ProviderModalProps {
   open: boolean
+  t: Translations
+  locale: Locale
   config: HoloVoiceConfig
   connectionState: ConnectionState
   daemonHealth: DaemonHealth | null
   selfSpeaker: Speaker | undefined
   micActive: boolean
-  micSimulated: boolean
   micLevel: number
   onClose: () => void
   onSaveConfig: (nextConfig: HoloVoiceConfig) => Promise<void>
-  onTestDaemon: (daemonUrl: string) => Promise<DaemonHealth | null>
+  onTestDaemon: (daemonUrl: string, token?: string) => Promise<DaemonHealth | null>
   onToggleMic: () => Promise<void>
   onCompleteEnrollment: (sample: {
     pcmB64: string
     sampleRateHz: number
     durationMs: number
-    usedRealMic: boolean
+    speechDurationMs: number
   }) => Promise<void>
   onResetVoiceprint: () => void
 }
 
 interface ProviderOption {
   id: ProviderId
-  title: string
+  titleZh: string
+  titleEn: string
   badge: string
-  description: string
+  descZh: string
+  descEn: string
   endpointNote: string
 }
 
-const PROVIDER_OPTIONS: ProviderOption[] = [
+const PROVIDER_OPTIONS: readonly ProviderOption[] = [
   {
-    id: 'demo',
-    title: 'Built-in Multi-Speaker Demo',
-    badge: 'Zero-Key',
-    description:
-      'Streams bilingual ZH/EN/JA conversations across Me, Alice, Kenji, and Mina with 3D azimuths and partial hypotheses.',
-    endpointNote: 'Offline local simulator · instant playback',
+    id: 'local',
+    titleZh: '本地 / Mac 算力（sherpa-onnx）',
+    titleEn: 'Local / Mac LAN (sherpa-onnx)',
+    badge: '离线无云',
+    descZh: 'TEN/Silero VAD + Zipformer / SenseVoiceSmall + 192维 CAM++ 声纹分离，零云端依赖。',
+    descEn: 'TEN/Silero VAD + Zipformer / SenseVoiceSmall + 192-dim CAM++ diarization, zero cloud dependency.',
+    endpointNote: 'holovoice-daemon :9488 + local_asr worker',
   },
   {
     id: 'openai',
-    title: 'OpenAI GPT Realtime',
+    titleZh: 'OpenAI GPT Realtime',
+    titleEn: 'OpenAI GPT Realtime',
     badge: 'OPENAI_API_KEY',
-    description:
-      'GA Realtime Transcription (gpt-4o-transcribe / gpt-realtime) with semantic_vad and configurable base_url for speaches.',
+    descZh: 'GA 实时转录（gpt-4o-transcribe / gpt-realtime）配合语义 VAD 与实时双语翻译。',
+    descEn: 'GA Realtime Transcription (gpt-4o-transcribe) with semantic_vad and real-time translation.',
     endpointNote: 'wss://api.openai.com/v1/realtime?intent=transcription',
   },
   {
     id: 'doubao',
-    title: 'Doubao Real-Time Voice',
+    titleZh: '豆包实时语音（火山引擎 SAUC v3）',
+    titleEn: 'Doubao Real-Time (Volcengine SAUC v3)',
     badge: 'DOUBAO_APP_KEY',
-    description:
-      'Volcengine BigModel SAUC v3 streaming ASR with binary framing, 16kHz PCM16, and definite partial-to-final locking.',
+    descZh: '火山引擎大模型流式 ASR，16kHz PCM16 极速中英混合定稿与实时翻译。',
+    descEn: 'Volcengine BigModel SAUC v3 streaming ASR with 16kHz PCM16 definite locking.',
     endpointNote: 'wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async',
   },
   {
-    id: 'local',
-    title: 'Local sherpa-onnx / whisper',
-    badge: 'On-Device',
-    description:
-      'Silero VAD v5 + SenseVoiceSmall / Paraformer + 3D-Speaker CAM++ voiceprint diarization with zero cloud dependency.',
-    endpointNote: 'holovoice-daemon local_asr worker (WS / HTTP)',
+    id: 'deepgram',
+    titleZh: 'Deepgram Nova-3 实时流',
+    titleEn: 'Deepgram Nova-3 Live',
+    badge: 'DEEPGRAM_API_KEY',
+    descZh: '低延迟多语种流式识别与端到端说话人分离，适合跨国会议。',
+    descEn: 'Ultra-low-latency multilingual streaming ASR and diarization for cross-border meetings.',
+    endpointNote: 'wss://api.deepgram.com/v1/listen',
   },
 ]
 
 export function ProviderModal({
   open,
+  t,
+  locale,
   config,
   connectionState,
   daemonHealth,
   selfSpeaker,
   micActive,
-  micSimulated,
   micLevel,
   onClose,
   onSaveConfig,
@@ -91,11 +103,11 @@ export function ProviderModal({
 }: ProviderModalProps) {
   const [draft, setDraft] = useState<HoloVoiceConfig>(config)
   const [testing, setTesting] = useState(false)
-  const [testNote, setTestNote] = useState<string>('')
+  const [testNote, setTestNote] = useState('')
   const [enrolling, setEnrolling] = useState(false)
   const [enrollProgress, setEnrollProgress] = useState(0)
   const [enrollRms, setEnrollRms] = useState(0)
-  const [enrollStatus, setEnrollStatus] = useState<string>('')
+  const [enrollStatus, setEnrollStatus] = useState('')
   const abortRef = useRef<AbortController | null>(null)
 
   useEffect(() => {
@@ -128,13 +140,21 @@ export function ProviderModal({
 
   const handleTest = async () => {
     setTesting(true)
-    setTestNote('Checking daemon health...')
-    const health = await onTestDaemon(draft.daemonUrl)
+    setTestNote(t.modalChecking)
+    const health = await onTestDaemon(draft.daemonUrl, draft.pairingToken)
     setTesting(false)
     if (health?.ok) {
-      setTestNote(`Daemon v${health.version} online · active provider: ${health.provider}`)
+      setTestNote(
+        locale === 'zh-CN'
+          ? `引擎 v${health.version} 在线 · 当前引擎：${health.provider}`
+          : `Daemon v${health.version} online · active provider: ${health.provider}`,
+      )
     } else {
-      setTestNote('Daemon not reachable on that URL — Offline Demo remains active.')
+      setTestNote(
+        locale === 'zh-CN'
+          ? '无法连接该地址，请确认 holovoice-daemon 已启动并放行对应端口。'
+          : 'Daemon unreachable on that URL — confirm holovoice-daemon is running.',
+      )
     }
   }
 
@@ -144,11 +164,12 @@ export function ProviderModal({
     abortRef.current = controller
     setEnrolling(true)
     setEnrollProgress(0)
-    setEnrollStatus('Speak naturally for 3 seconds: "HoloVoice, lock my voiceprint..."')
+    setEnrollStatus(t.modalEnrollHint)
 
     try {
       const sample = await captureVoiceprintSample({
         durationMs: 3000,
+        minSpeechMs: 1200,
         signal: controller.signal,
         onProgress: (progress, rms) => {
           setEnrollProgress(progress)
@@ -157,15 +178,17 @@ export function ProviderModal({
       })
       await onCompleteEnrollment(sample)
       setEnrollStatus(
-        sample.usedRealMic
-          ? 'Voiceprint enrolled via AudioWorklet microphone (98% confidence).'
-          : 'Voiceprint calibrated using local acoustic profile (98% confidence).',
+        locale === 'zh-CN'
+          ? `真实麦克风声纹录入完成（有效人声 ${(sample.speechDurationMs / 1000).toFixed(1)}s）`
+          : `Voiceprint enrolled from live microphone (${(sample.speechDurationMs / 1000).toFixed(1)}s speech)`,
       )
     } catch (err) {
       if ((err as DOMException)?.name === 'AbortError') {
-        setEnrollStatus('Enrollment cancelled.')
+        setEnrollStatus(locale === 'zh-CN' ? '已取消声纹录入。' : 'Enrollment cancelled.')
+      } else if (err instanceof MicrophoneUnavailableError) {
+        setEnrollStatus(`${t.micErrorPrefix}${t.micErrors[err.code]}`)
       } else {
-        setEnrollStatus('Unable to finish voiceprint capture.')
+        setEnrollStatus(`${t.micErrorPrefix}${t.micErrors.UNKNOWN}`)
       }
     } finally {
       setEnrolling(false)
@@ -183,10 +206,8 @@ export function ProviderModal({
     onClose()
   }
 
-  const isProviderReady = (id: ProviderId): boolean => {
-    if (id === 'demo') return true
-    return Boolean(daemonHealth?.providersReady?.[id])
-  }
+  const isProviderReady = (id: ProviderId): boolean =>
+    Boolean(daemonHealth?.providersReady?.[id])
 
   return (
     <div
@@ -210,12 +231,9 @@ export function ProviderModal({
         <div className="hv-modal-head">
           <div>
             <h2 id="provider-modal-title" className="hv-modal-title">
-              ASR Provider &amp; Voiceprint Studio
+              {t.modalTitle}
             </h2>
-            <p className="hv-modal-subtitle">
-              Switch speech engines cleanly. Cloud API keys remain strictly inside local{' '}
-              <code>holovoice-daemon</code> environment variables.
-            </p>
+            <p className="hv-modal-subtitle">{t.modalSubtitle}</p>
           </div>
           <button
             type="button"
@@ -226,12 +244,12 @@ export function ProviderModal({
             }}
             data-testid="provider-modal-close"
           >
-            Close
+            {t.modalClose}
           </button>
         </div>
 
-        {/* 4 Provider Cards */}
-        <div className="hv-provider-grid" role="radiogroup" aria-label="ASR Provider Selection">
+        {/* 4 Real Production ASR Providers (Zero Demo Option) */}
+        <div className="hv-provider-grid" role="radiogroup" aria-label={t.modalTitle}>
           {PROVIDER_OPTIONS.map((option) => {
             const selected = draft.provider === option.id
             const ready = isProviderReady(option.id)
@@ -246,27 +264,31 @@ export function ProviderModal({
                 data-testid={`provider-option-${option.id}`}
               >
                 <div className="hv-provider-card-head">
-                  <span className="hv-provider-name">{option.title}</span>
+                  <span className="hv-provider-name">
+                    {locale === 'zh-CN' ? option.titleZh : option.titleEn}
+                  </span>
                   <span className={`hv-provider-badge${ready ? ' ready' : ''}`}>
-                    {ready ? 'Ready' : option.badge}
+                    {ready ? (locale === 'zh-CN' ? '就绪' : 'Ready') : option.badge}
                   </span>
                 </div>
-                <p className="hv-provider-desc">{option.description}</p>
+                <p className="hv-provider-desc">
+                  {locale === 'zh-CN' ? option.descZh : option.descEn}
+                </p>
                 <span className="hv-provider-endpoint">{option.endpointNote}</span>
               </button>
             )
           })}
         </div>
 
-        {/* Daemon Endpoint + AudioWorklet Mic & 3s Voiceprint side-by-side */}
+        {/* Daemon Endpoint + Pairing Token + Real Mic & 3s Voiceprint */}
         <div className="hv-modal-lower-grid">
           <div className="hv-section-box">
             <div className="hv-field-row">
               <label htmlFor="daemon-url-input" className="hv-field-label">
-                holovoice-daemon URL
+                {t.modalDaemonUrl}
               </label>
               <span className="hv-card-meta">
-                Status: {connectionState === 'connected' ? 'Connected' : 'Offline Demo'}
+                {connectionState === 'connected' ? t.modalStatusConnected : t.modalStatusOffline}
               </span>
             </div>
             <div className="hv-field-row">
@@ -282,11 +304,24 @@ export function ProviderModal({
               <button
                 type="button"
                 className="hv-pill-btn"
-                onClick={handleTest}
+                onClick={() => void handleTest()}
                 disabled={testing}
               >
-                {testing ? 'Checking...' : 'Test'}
+                {testing ? t.modalChecking : t.modalTest}
               </button>
+            </div>
+
+            <div className="hv-field-row">
+              <input
+                id="daemon-token-input"
+                type="password"
+                className="hv-search-input"
+                style={{ flex: 1 }}
+                value={draft.pairingToken}
+                onChange={(e) => setDraft((prev) => ({ ...prev, pairingToken: e.target.value }))}
+                placeholder={t.modalPairingPlaceholder}
+                aria-label={t.modalPairingToken}
+              />
             </div>
             {testNote && <span className="hv-card-meta">{testNote}</span>}
 
@@ -296,10 +331,10 @@ export function ProviderModal({
                 className={`hv-pill-btn${draft.bilingual ? ' active' : ''}`}
                 onClick={() => setDraft((prev) => ({ ...prev, bilingual: !prev.bilingual }))}
               >
-                Bilingual: {draft.bilingual ? 'On' : 'Off'}
+                {draft.bilingual ? t.bilingualOn : t.bilingualOff}
               </button>
 
-              {(['en', 'zh', 'ja'] as const).map((lang) => (
+              {(['zh', 'en', 'ja', 'ko'] as const).map((lang) => (
                 <button
                   key={lang}
                   type="button"
@@ -320,14 +355,10 @@ export function ProviderModal({
                 onClick={() => void onToggleMic()}
                 data-testid="modal-mic-toggle"
               >
-                {micActive
-                  ? micSimulated
-                    ? 'Stop Mic (Sim)'
-                    : 'Stop Mic'
-                  : 'AudioWorklet Mic'}
+                {micActive ? t.modalStopMic : t.modalAudioMic}
               </button>
 
-              <div className="hv-vu-meter" aria-label="Microphone input level">
+              <div className="hv-vu-meter" aria-label={t.micLevelAria}>
                 <div
                   className="hv-vu-fill"
                   style={{ width: `${Math.round(Math.max(micLevel, enrollRms) * 100)}%` }}
@@ -335,9 +366,7 @@ export function ProviderModal({
               </div>
 
               <span className="hv-card-meta">
-                {selfSpeaker?.enrolled
-                  ? `Enrolled · ${Math.round(selfSpeaker.confidence * 100)}%`
-                  : 'Not Enrolled'}
+                {selfSpeaker?.enrolled ? t.selfEnrolled : t.selfNotEnrolled}
               </span>
             </div>
 
@@ -349,7 +378,7 @@ export function ProviderModal({
                   onClick={() => void handleStartEnrollment()}
                   data-testid="enroll-voice-btn"
                 >
-                  Enroll My Voice (3s)
+                  {t.modalEnrollStart}
                 </button>
               ) : (
                 <button
@@ -358,12 +387,10 @@ export function ProviderModal({
                   onClick={handleCancelEnrollment}
                   data-testid="cancel-enroll-btn"
                 >
-                  Cancel ({Math.ceil((1 - enrollProgress) * 3)}s)
+                  {t.modalEnrollCancel} ({Math.ceil((1 - enrollProgress) * 3)}s)
                 </button>
               )}
-              <span className="hv-card-meta">
-                {enrollStatus || 'Captures 3s 16kHz PCM16 voiceprint for Self vs Others.'}
-              </span>
+              <span className="hv-card-meta">{enrollStatus || t.modalEnrollHint}</span>
             </div>
 
             {enrolling && (
@@ -383,18 +410,18 @@ export function ProviderModal({
           </div>
         </div>
 
-        {/* Footer: destructive Reset separated >= 24px, single primary CTA (CE-010/CE-011) */}
+        {/* Footer: destructive Reset separated >= 24px, single primary CTA */}
         <div className="hv-modal-footer">
           <button
             type="button"
             className="hv-pill-btn danger"
             onClick={() => {
               onResetVoiceprint()
-              setEnrollStatus('Self voiceprint cleared — re-enroll anytime.')
+              setEnrollStatus(locale === 'zh-CN' ? '已清除本地声纹记录。' : 'Local voiceprint cleared.')
             }}
             data-testid="reset-voiceprint-btn"
           >
-            Reset Voiceprint
+            {t.modalResetVoice}
           </button>
 
           <div className="hv-modal-footer-right">
@@ -406,7 +433,7 @@ export function ProviderModal({
                 onClose()
               }}
             >
-              Cancel
+              {t.cancel}
             </button>
             <button
               type="button"
@@ -414,7 +441,7 @@ export function ProviderModal({
               onClick={() => void handleSave()}
               data-testid="provider-modal-save"
             >
-              Save &amp; Apply
+              {t.modalSaveApply}
             </button>
           </div>
         </div>

@@ -2,9 +2,12 @@ package dev.holovoice.xr.network
 
 import android.content.Context
 import android.util.Base64
+import dev.holovoice.xr.model.AudioSourceMode
 import dev.holovoice.xr.model.ProviderConfig
 import dev.holovoice.xr.model.ProviderKind
+import dev.holovoice.xr.model.RuntimeStrings
 import dev.holovoice.xr.model.SpatialAnchor3D
+import dev.holovoice.xr.model.TranslationBackend
 import dev.holovoice.xr.protocol.HoloVoiceProtocol
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -16,11 +19,16 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString.Companion.toByteString
+import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
 /**
- * OkHttp WebSocket (`WS /ws/captions`) and REST (`/api/v1/...`) client for `holovoice-daemon` (:9488).
- * Never hardcodes API keys, private IPs, or secrets — reads only user-supplied daemon URL / pairing token.
+ * OkHttp WebSocket (`WS /ws/captions?channels=1|2&source_role=...`) and REST (`/api/v1/...`)
+ * client for `holovoice-daemon` (:9488).
+ *
+ * Fixes `?channels=2` stereo split query propagation, Bearer pairing token auth,
+ * Phone Companion `/ws/companion`, and unified 192-dim CAM++ enrollment sync.
+ * Never hardcodes API keys, private IPs, or secrets.
  */
 class HoloVoiceDaemonClient(
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
@@ -35,12 +43,21 @@ class HoloVoiceDaemonClient(
 
     fun connectWebSocket(
         config: ProviderConfig,
+        sourceRole: String = "wearer_mic",
         onConnected: () -> Unit,
         onEvent: (HoloVoiceProtocol.ServerEvent) -> Unit,
         onDisconnected: (String?) -> Unit,
     ) {
         disconnectWebSocket()
-        val wsUrl = toWebSocketUrl(config.daemonUrl, "/ws/captions")
+        val channels = if (config.dualChannelStereoSplit) 2 else 1
+        val wsPath = if (config.provider == ProviderKind.PHONE_COMPANION) "/ws/companion" else "/ws/captions"
+        val wsUrl = buildCaptionsWebSocketUrl(
+            baseUrl = config.daemonUrl,
+            path = wsPath,
+            channels = channels,
+            sourceRole = if (config.provider == ProviderKind.PHONE_COMPANION) "interlocutor_mic" else sourceRole,
+            token = config.pairingToken,
+        )
         val builder = Request.Builder().url(wsUrl)
         if (config.pairingToken.isNotBlank()) {
             builder.header("Authorization", "Bearer ${config.pairingToken.trim()}")
@@ -49,14 +66,23 @@ class HoloVoiceDaemonClient(
             builder.build(),
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
-                    onConnected()
                     webSocket.send(
-                        HoloVoiceProtocol.encodeProviderSelect(
-                            provider = config.provider,
-                            targetLang = config.targetLang,
-                            bilingual = config.bilingualEnabled,
+                        HoloVoiceProtocol.encodeSessionHello(
+                            sourceRole = if (config.provider == ProviderKind.PHONE_COMPANION) "interlocutor_mic" else sourceRole,
+                            channels = channels,
+                            sampleRateHz = 16000,
                         ),
                     )
+                    if (config.provider != ProviderKind.ON_DEVICE_SHERPA && config.provider != ProviderKind.PHONE_COMPANION) {
+                        webSocket.send(
+                            HoloVoiceProtocol.encodeProviderSelect(
+                                provider = config.provider,
+                                targetLang = config.targetLang,
+                                bilingual = config.bilingualEnabled,
+                            ),
+                        )
+                    }
+                    onConnected()
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
@@ -64,7 +90,7 @@ class HoloVoiceDaemonClient(
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    onDisconnected(t.message ?: "Connection failed")
+                    onDisconnected(RuntimeStrings.daemonConnectionFailed(t.message))
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
@@ -76,6 +102,7 @@ class HoloVoiceDaemonClient(
 
     fun sendPcmBinary(pcm16Bytes: ByteArray): Boolean {
         val ws = activeSocket ?: return false
+        if (pcm16Bytes.isEmpty()) return false
         return ws.send(pcm16Bytes.toByteString(0, pcm16Bytes.size))
     }
 
@@ -112,13 +139,51 @@ class HoloVoiceDaemonClient(
             }.getOrNull()
         }
 
+    suspend fun claimPairingCode(daemonUrl: String, code: String): String? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val url = toHttpUrl(daemonUrl, "/api/v1/pair/claim")
+                val payload = HoloVoiceProtocol.encodePairClaimRequest(code).toRequestBody(jsonMediaType)
+                val req = Request.Builder().url(url).post(payload).build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    val body = resp.body?.string() ?: return@use null
+                    HoloVoiceProtocol.parsePairingClaimResponse(body)
+                }
+            }.getOrNull()
+        }
+
+    suspend fun requestPairingCode(config: ProviderConfig): String? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val url = toHttpUrl(config.daemonUrl, "/api/v1/pair/start")
+                val req = Request.Builder()
+                    .url(url)
+                    .applyAuth(config)
+                    .post("{}".toRequestBody(jsonMediaType))
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    val body = resp.body?.string() ?: return@use null
+                    Regex("\"code\"\\s*:\\s*\"([^\"]+)\"").find(body)?.groupValues?.getOrNull(1)
+                }
+            }.getOrNull()
+        }
+
     suspend fun patchConfig(config: ProviderConfig): Boolean = withContext(Dispatchers.IO) {
         runCatching {
             val url = toHttpUrl(config.daemonUrl, "/api/v1/config")
+            val daemonProvider = when (config.provider) {
+                ProviderKind.ON_DEVICE_SHERPA, ProviderKind.PHONE_COMPANION -> ProviderKind.MAC_LAN_DAEMON
+                else -> config.provider
+            }
             val body = HoloVoiceProtocol.encodeConfigPatch(
-                provider = config.provider,
+                provider = daemonProvider,
                 targetLang = config.targetLang,
                 bilingual = config.bilingualEnabled,
+                translationBackend = config.translationBackend,
+                translationEndpoint = config.translationEndpoint,
+                translationModel = config.translationModel,
             ).toRequestBody(jsonMediaType)
             val req = Request.Builder().url(url).applyAuth(config).patch(body).build()
             httpClient.newCall(req).execute().use { it.isSuccessful }
@@ -131,15 +196,17 @@ class HoloVoiceDaemonClient(
         name: String,
         durationMs: Long,
         pcmBytes: ByteArray?,
+        embedding: List<Float> = emptyList(),
     ): Boolean = withContext(Dispatchers.IO) {
         runCatching {
             val url = toHttpUrl(config.daemonUrl, "/api/v1/speakers/enroll")
-            val pcmB64 = pcmBytes?.let { Base64.encodeToString(it, Base64.NO_WRAP) }
+            val pcmB64 = pcmBytes?.takeIf { it.isNotEmpty() }?.let { Base64.encodeToString(it, Base64.NO_WRAP) }
             val payload = HoloVoiceProtocol.encodeEnrollRequest(
                 speakerId = speakerId,
                 name = name,
                 durationMs = durationMs,
                 pcmBase64 = pcmB64,
+                embedding = embedding,
             ).toRequestBody(jsonMediaType)
             val req = Request.Builder().url(url).applyAuth(config).post(payload).build()
             httpClient.newCall(req).execute().use { it.isSuccessful }
@@ -198,30 +265,74 @@ class HoloVoiceDaemonClient(
             }
             return if (wsBase.endsWith(path)) wsBase else "$wsBase$path"
         }
+
+        fun buildCaptionsWebSocketUrl(
+            baseUrl: String,
+            path: String = "/ws/captions",
+            channels: Int = 1,
+            sourceRole: String = "wearer_mic",
+            token: String = "",
+        ): String {
+            val base = toWebSocketUrl(baseUrl, path)
+            val params = mutableListOf<String>()
+            params.add("channels=${channels.coerceIn(1, 2)}")
+            if (sourceRole.isNotBlank()) {
+                params.add("source_role=${URLEncoder.encode(sourceRole, "UTF-8")}")
+            }
+            if (token.isNotBlank()) {
+                params.add("token=${URLEncoder.encode(token.trim(), "UTF-8")}")
+            }
+            val sep = if (base.contains("?")) "&" else "?"
+            return "$base$sep${params.joinToString("&")}"
+        }
     }
 }
 
 /**
- * Private app-scoped SharedPreferences store for non-secret user config & local pairing token.
+ * Private app-scoped SharedPreferences store for user compute tier, audio source,
+ * local pairing token, translator configuration, and optional direct cloud keys.
  */
 object HoloVoiceConfigStore {
-    private const val PREFS_NAME = "holovoice_xr_user_config"
+    private const val PREFS_NAME = "holovoice_xr_user_config_v2"
     private const val KEY_DAEMON_URL = "daemon_url"
     private const val KEY_PROVIDER = "provider"
+    private const val KEY_AUTO_ROUTE = "auto_route_tier"
+    private const val KEY_AUDIO_SOURCE = "audio_source_mode"
     private const val KEY_TARGET_LANG = "target_lang"
     private const val KEY_BILINGUAL = "bilingual"
     private const val KEY_STEREO_SPLIT = "stereo_split"
     private const val KEY_PAIRING_TOKEN = "pairing_token"
+    private const val KEY_PHONE_COMPANION_URL = "phone_companion_url"
+    private const val KEY_TRANSLATION_BACKEND = "translation_backend"
+    private const val KEY_TRANSLATION_ENDPOINT = "translation_endpoint"
+    private const val KEY_TRANSLATION_MODEL = "translation_model"
+    private const val KEY_TRANSLATION_API_KEY = "translation_api_key"
+    private const val KEY_CLOUD_API_KEY = "cloud_api_key"
+    private const val KEY_CLOUD_APP_KEY = "cloud_app_key"
 
     fun load(context: Context): ProviderConfig {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         return ProviderConfig(
             daemonUrl = prefs.getString(KEY_DAEMON_URL, "http://127.0.0.1:9488") ?: "http://127.0.0.1:9488",
-            provider = ProviderKind.fromWire(prefs.getString(KEY_PROVIDER, ProviderKind.DEMO.wireId)),
-            targetLang = prefs.getString(KEY_TARGET_LANG, "zh") ?: "zh",
+            provider = ProviderKind.fromWire(prefs.getString(KEY_PROVIDER, ProviderKind.ON_DEVICE_SHERPA.wireId)),
+            autoRouteComputeTier = prefs.getBoolean(KEY_AUTO_ROUTE, true),
+            audioSourceMode = AudioSourceMode.fromWire(prefs.getString(KEY_AUDIO_SOURCE, AudioSourceMode.UNPROCESSED.wireId)),
+            targetLang = prefs.getString(KEY_TARGET_LANG, "en") ?: "en",
             bilingualEnabled = prefs.getBoolean(KEY_BILINGUAL, true),
             dualChannelStereoSplit = prefs.getBoolean(KEY_STEREO_SPLIT, false),
             pairingToken = prefs.getString(KEY_PAIRING_TOKEN, "") ?: "",
+            phoneCompanionUrl = prefs.getString(KEY_PHONE_COMPANION_URL, "") ?: "",
+            translationBackend = TranslationBackend.fromWire(
+                prefs.getString(KEY_TRANSLATION_BACKEND, TranslationBackend.AUTO.wireId),
+            ),
+            translationEndpoint = prefs.getString(
+                KEY_TRANSLATION_ENDPOINT,
+                "http://127.0.0.1:8080/v1/chat/completions",
+            ) ?: "http://127.0.0.1:8080/v1/chat/completions",
+            translationModel = prefs.getString(KEY_TRANSLATION_MODEL, "HY-MT1.5-1.8B") ?: "HY-MT1.5-1.8B",
+            translationApiKey = prefs.getString(KEY_TRANSLATION_API_KEY, "") ?: "",
+            cloudApiKey = prefs.getString(KEY_CLOUD_API_KEY, "") ?: "",
+            cloudAppKey = prefs.getString(KEY_CLOUD_APP_KEY, "") ?: "",
         )
     }
 
@@ -230,10 +341,19 @@ object HoloVoiceConfigStore {
             .edit()
             .putString(KEY_DAEMON_URL, config.daemonUrl)
             .putString(KEY_PROVIDER, config.provider.wireId)
+            .putBoolean(KEY_AUTO_ROUTE, config.autoRouteComputeTier)
+            .putString(KEY_AUDIO_SOURCE, config.audioSourceMode.wireId)
             .putString(KEY_TARGET_LANG, config.targetLang)
             .putBoolean(KEY_BILINGUAL, config.bilingualEnabled)
             .putBoolean(KEY_STEREO_SPLIT, config.dualChannelStereoSplit)
             .putString(KEY_PAIRING_TOKEN, config.pairingToken)
+            .putString(KEY_PHONE_COMPANION_URL, config.phoneCompanionUrl)
+            .putString(KEY_TRANSLATION_BACKEND, config.translationBackend.wireId)
+            .putString(KEY_TRANSLATION_ENDPOINT, config.translationEndpoint)
+            .putString(KEY_TRANSLATION_MODEL, config.translationModel)
+            .putString(KEY_TRANSLATION_API_KEY, config.translationApiKey)
+            .putString(KEY_CLOUD_API_KEY, config.cloudApiKey)
+            .putString(KEY_CLOUD_APP_KEY, config.cloudAppKey)
             .apply()
     }
 }

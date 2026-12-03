@@ -1,94 +1,456 @@
 package dev.holovoice.xr.state
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
+import dev.holovoice.xr.asr.OnDeviceSpeechEngine
+import dev.holovoice.xr.audio.HoloVoiceAudioService
 import dev.holovoice.xr.audio.PcmAudioStreamer
-import dev.holovoice.xr.demo.HoloVoiceDemoSimulator
+import dev.holovoice.xr.audio.PcmReplayRingBuffer
 import dev.holovoice.xr.diarize.SpeakerClusteringEngine
+import dev.holovoice.xr.diarize.VoiceprintStore
 import dev.holovoice.xr.export.TranscriptFormatter
+import dev.holovoice.xr.model.AudioSourceMode
+import dev.holovoice.xr.model.CaptionSegment
+import dev.holovoice.xr.model.ComputeTier
 import dev.holovoice.xr.model.ConnectionStatus
+import dev.holovoice.xr.model.DiscoveredDaemon
 import dev.holovoice.xr.model.DisplayMode
 import dev.holovoice.xr.model.ExportFormat
 import dev.holovoice.xr.model.NormalizedFaceBox
 import dev.holovoice.xr.model.ProviderConfig
 import dev.holovoice.xr.model.ProviderKind
 import dev.holovoice.xr.model.ProviderModalState
-import dev.holovoice.xr.model.QuickReplyChoice
+import dev.holovoice.xr.model.RuntimeStrings
+import dev.holovoice.xr.model.SpatialAnchor3D
+import dev.holovoice.xr.model.VadTelemetry
+import dev.holovoice.xr.model.VoiceprintStage
+import dev.holovoice.xr.models.OfflineModelRegistry
+import dev.holovoice.xr.network.DirectCloudAsrClient
 import dev.holovoice.xr.network.HoloVoiceConfigStore
 import dev.holovoice.xr.network.HoloVoiceDaemonClient
+import dev.holovoice.xr.network.MdnsDaemonDiscovery
+import dev.holovoice.xr.network.PhoneCompanionReceiver
+import dev.holovoice.xr.protocol.HoloVoiceProtocol
 import dev.holovoice.xr.spatial.PicoWorldAnchorBridge
+import dev.holovoice.xr.translate.ClausePrefixTranslator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
 
 /**
- * Shared stateful controller bridging PICO OS 6 Spatial Compose UI containers with
- * `CaptionStateMachine`, `PcmAudioStreamer`, `HoloVoiceDaemonClient`, and `HoloVoiceDemoSimulator`.
+ * Shared stateful production controller for HoloVoice XR on PICO Space Pro (Android 16 ARM64):
+ * - Tier 1: 100% Offline On-Device (`OnDeviceSpeechEngine` via `sherpa-onnx` v2.0.3 static AAR)
+ * - Tier 2: Mac / PC LAN Offload (`holovoice-daemon` `:9488` + mDNS `_holovoice._tcp` + `?channels=2` + 1s PCM replay ring)
+ * - Tier 3: Phone Companion Interlocutor Mic (daemon `/ws/companion` + standalone Space Pro `:9490` WS server)
+ * - Tier 4: Cloud Realtime (OpenAI Realtime GA / Doubao SAUC v3 / Deepgram Nova-3 via daemon or direct key)
+ * - Decoupled GMS-free Clause-Prefix Real-Time Translator (`ClausePrefixTranslator`) across EVERY tier!
+ *
+ * ZERO demo simulators, ZERO sine-wave fallbacks, ZERO Alice/Kenji/Mina defaults.
  */
 class HoloVoiceController(
     private val machine: CaptionStateMachine = CaptionStateMachine(),
-    private val demoSimulator: HoloVoiceDemoSimulator = HoloVoiceDemoSimulator(),
     private val audioStreamer: PcmAudioStreamer = PcmAudioStreamer(),
+    private val onDeviceEngine: OnDeviceSpeechEngine = OnDeviceSpeechEngine(),
     private val daemonClient: HoloVoiceDaemonClient = HoloVoiceDaemonClient(),
+    private val directCloudClient: DirectCloudAsrClient = DirectCloudAsrClient(),
+    private val phoneCompanionReceiver: PhoneCompanionReceiver = PhoneCompanionReceiver(),
+    private val translator: ClausePrefixTranslator = ClausePrefixTranslator(),
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val translationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private val _state = MutableStateFlow(seedInitialState())
+    private val _state = MutableStateFlow(machine.initialState())
     val state: StateFlow<HoloVoiceUiState> = _state.asStateFlow()
 
-    private var appContext: Context? = null
-    private var initialized = false
-    private var enrollmentJob: Job? = null
-    private val enrollmentSamples = ArrayList<Short>(48_000)
+    private val _vadTelemetry = MutableSharedFlow<VadTelemetry>(
+        replay = 1,
+        extraBufferCapacity = 64,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val vadTelemetry: SharedFlow<VadTelemetry> = _vadTelemetry.asSharedFlow()
 
-    private fun seedInitialState(): HoloVoiceUiState {
-        var s = machine.initialState()
-        demoSimulator.seedInitialSegments().forEach { seg ->
-            s = machine.ingestCaption(s, seg)
-        }
-        return s
+    private val pcmReplayRing = PcmReplayRingBuffer(maxBytes = 32_000)
+
+    private var appContext: Context? = null
+    private var voiceprintStore: VoiceprintStore? = null
+    private var mdnsDiscovery: MdnsDaemonDiscovery? = null
+    private var initialized = false
+
+    // Tracks daemon-backed enrollment capture when on-device CAM++ isn't present
+    private val daemonEnrollShorts = ArrayList<Short>(48_000)
+    @Volatile
+    private var daemonEnrollingActive = false
+    @Volatile
+    private var phoneCompanionLastSpeakerName: String? = null
+
+    init {
+        onDeviceEngine.setListener(
+            object : OnDeviceSpeechEngine.Listener {
+                override fun onVadSignal(signal: OnDeviceSpeechEngine.VadFrameSignal) {
+                    val activeSpk = _state.value.latestSpeakerId
+                    _state.update {
+                        machine.updateVadTelemetry(it, signal.speechActive, signal.energy, signal.timestampMs)
+                    }
+                    _vadTelemetry.tryEmit(
+                        VadTelemetry(
+                            active = signal.speechActive,
+                            energy = signal.energy,
+                            timestampMs = signal.timestampMs,
+                            activeSpeakerId = activeSpk,
+                        ),
+                    )
+                }
+
+                override fun onPartial(partial: OnDeviceSpeechEngine.PartialRecognition) {
+                    val cur = _state.value
+                    val isPhoneCompanionAudio = cur.activeComputeTier == ComputeTier.PHONE_COMPANION && cur.phoneCompanionConnected
+                    val speakerId = when {
+                        isPhoneCompanionAudio -> cur.activeInterlocutors.lastOrNull()?.id ?: "speaker-1"
+                        cur.latestSpeakerId != null -> cur.latestSpeakerId
+                        else -> "speaker-1"
+                    }
+                    val speaker = cur.speakers.firstOrNull { it.id == speakerId }
+                    val speakerName = speaker?.name
+                        ?: phoneCompanionLastSpeakerName
+                        ?: if (speakerId == SpeakerClusteringEngine.SELF_SPEAKER_ID) "Me" else "Speaker 1"
+
+                    val seg = CaptionSegment(
+                        id = "${partial.utteranceId}-p",
+                        utteranceId = partial.utteranceId,
+                        speakerId = speakerId,
+                        speakerName = speakerName,
+                        isSelf = speaker?.isSelf ?: (speakerId == SpeakerClusteringEngine.SELF_SPEAKER_ID),
+                        text = partial.text,
+                        lang = partial.lang,
+                        targetLang = cur.providerConfig.targetLang,
+                        isFinal = false,
+                        confidence = 0.88f,
+                        startMs = partial.startMs,
+                        endMs = partial.timestampMs,
+                        computeTier = if (isPhoneCompanionAudio) ComputeTier.PHONE_COMPANION else ComputeTier.ON_DEVICE_OFFLINE,
+                        sourceRole = if (isPhoneCompanionAudio) "interlocutor_mic" else "wearer_mic",
+                    )
+                    _state.update { machine.ingestCaption(it, seg) }
+                    scheduleTranslationIfNeeded(seg)
+                }
+
+                override fun onFinal(final: OnDeviceSpeechEngine.FinalRecognition) {
+                    val cur = _state.value
+                    val isPhoneCompanionAudio = cur.activeComputeTier == ComputeTier.PHONE_COMPANION && cur.phoneCompanionConnected
+                    val classification = machine.clusteringEngine.classifyEmbedding(
+                        embedding = final.speakerEmbedding,
+                        nearFieldRms = if (isPhoneCompanionAudio) 0.02f else final.rms,
+                        speakers = cur.speakers,
+                        timestampMs = final.endMs,
+                        speechDurationMs = final.speechDurationMs,
+                    )
+                    val resolvedName = if (isPhoneCompanionAudio && classification.createdNewSpeaker && !phoneCompanionLastSpeakerName.isNullOrBlank()) {
+                        phoneCompanionLastSpeakerName!!
+                    } else {
+                        classification.speakerName
+                    }
+
+                    // Persist updated 192-dim CAM++ centroid when >= 1.0s clean speech gate passes
+                    val updatedCentroid = classification.updatedCentroid
+                    if (updatedCentroid != null && updatedCentroid.isNotEmpty()) {
+                        _state.update {
+                            machine.updateSpeakerCentroid(
+                                state = it,
+                                speakerId = classification.speakerId,
+                                speakerName = resolvedName,
+                                centroid = updatedCentroid,
+                                isSelf = classification.isSelf,
+                            )
+                        }
+                        persistSpeakersAsync()
+                    }
+
+                    val seg = CaptionSegment(
+                        id = final.utteranceId,
+                        utteranceId = final.utteranceId,
+                        speakerId = classification.speakerId,
+                        speakerName = resolvedName,
+                        isSelf = classification.isSelf,
+                        text = final.text,
+                        lang = final.lang,
+                        targetLang = cur.providerConfig.targetLang,
+                        isFinal = true,
+                        confidence = (final.confidence * 0.6f + classification.confidence * 0.4f).coerceIn(0.55f, 0.99f),
+                        emotion = final.emotion,
+                        startMs = final.startMs,
+                        endMs = final.endMs,
+                        computeTier = if (isPhoneCompanionAudio) ComputeTier.PHONE_COMPANION else ComputeTier.ON_DEVICE_OFFLINE,
+                        sourceRole = if (isPhoneCompanionAudio) "interlocutor_mic" else "wearer_mic",
+                    )
+                    _state.update { machine.ingestCaption(it, seg) }
+                    scheduleTranslationIfNeeded(seg)
+                }
+
+                override fun onError(message: String) {
+                    _state.update { it.copy(statusBanner = message) }
+                }
+            },
+        )
     }
 
     fun initialize(context: Context) {
         if (initialized) return
         initialized = true
-        appContext = context.applicationContext
-        val saved = HoloVoiceConfigStore.load(context.applicationContext)
-        _state.update { it.copy(providerConfig = saved) }
-        restartSession(saved)
+        val appCtx = context.applicationContext
+        appContext = appCtx
+
+        val store = VoiceprintStore(appCtx)
+        voiceprintStore = store
+        val savedSpeakers = store.loadSpeakers()
+        val savedConfig = HoloVoiceConfigStore.load(appCtx)
+
+        val micGranted = ContextCompat.checkSelfPermission(appCtx, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        val cameraGranted = ContextCompat.checkSelfPermission(appCtx, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+
+        _state.value = machine.initialState(savedSpeakers).copy(
+            providerConfig = savedConfig,
+            activeComputeTier = savedConfig.provider.tier,
+            audioSourceMode = savedConfig.audioSourceMode,
+            micPermissionGranted = micGranted,
+            cameraPermissionGranted = cameraGranted,
+            phoneCompanionEndpoint = phoneCompanionReceiver.endpointUrl,
+        )
+
+        refreshOnDeviceModels(autoStartAfterLoad = true)
+        startMdnsDiscovery()
+        refreshTranslatorStatus()
+    }
+
+    fun onPermissionsUpdated(micGranted: Boolean, cameraGranted: Boolean) {
+        val wasMicGranted = _state.value.micPermissionGranted
+        _state.update { machine.updatePermissions(it, micGranted, cameraGranted) }
+        if (micGranted && !wasMicGranted) {
+            restartSession(_state.value.providerConfig)
+        } else if (!micGranted) {
+            stopAudioCapture()
+        }
+    }
+
+    fun refreshOnDeviceModels(autoStartAfterLoad: Boolean = false) {
+        val ctx = appContext ?: return
+        val pack = OfflineModelRegistry.resolve(ctx)
+        _state.update { machine.updateModelStatus(it, pack.status) }
+
+        if (pack.status.ready) {
+            onDeviceEngine.initialize(pack) { ok, message ->
+                _state.update { cur ->
+                    val nextStatus = if (cur.activeComputeTier == ComputeTier.ON_DEVICE_OFFLINE) {
+                        when {
+                            !cur.micPermissionGranted -> ConnectionStatus.PERMISSION_REQUIRED
+                            ok -> ConnectionStatus.ON_DEVICE_READY
+                            else -> ConnectionStatus.ERROR
+                        }
+                    } else {
+                        cur.connectionStatus
+                    }
+                    cur.copy(
+                        connectionStatus = nextStatus,
+                        providerReadiness = cur.providerReadiness.copy(onDevice = ok),
+                        statusBanner = if (ok) message else message,
+                    )
+                }
+                if (autoStartAfterLoad) {
+                    restartSession(_state.value.providerConfig)
+                }
+            }
+        } else {
+            if (autoStartAfterLoad) {
+                restartSession(_state.value.providerConfig)
+            }
+        }
+    }
+
+    fun startMdnsDiscovery() {
+        val ctx = appContext ?: return
+        if (mdnsDiscovery == null) {
+            mdnsDiscovery = MdnsDaemonDiscovery(ctx)
+        }
+        mdnsDiscovery?.start { daemons ->
+            _state.update { machine.updateDiscoveredDaemons(it, daemons) }
+        }
+    }
+
+    fun stopMdnsDiscovery() {
+        mdnsDiscovery?.stop()
+    }
+
+    fun selectDiscoveredDaemon(daemon: DiscoveredDaemon) {
+        val updated = _state.value.providerConfig.copy(
+            daemonUrl = daemon.url,
+            provider = ProviderKind.MAC_LAN_DAEMON,
+        )
+        _state.update {
+            it.copy(
+                providerConfig = updated,
+                activeComputeTier = ComputeTier.MAC_LAN,
+                statusBanner = RuntimeStrings.selectedMdnsDaemon(daemon.name, daemon.url),
+            )
+        }
+        appContext?.let { HoloVoiceConfigStore.save(it, updated) }
+        restartSession(updated)
+    }
+
+    fun claimPairingCode(code: String) {
+        val cleaned = code.trim()
+        if (cleaned.isEmpty()) return
+        val cfg = _state.value.providerConfig
+        scope.launch {
+            val token = daemonClient.claimPairingCode(cfg.daemonUrl, cleaned)
+            if (token != null) {
+                val updated = _state.value.providerConfig.copy(pairingToken = token)
+                _state.update {
+                    it.copy(
+                        providerConfig = updated,
+                        providerModal = it.providerModal.copy(draftPairingToken = token, draftPairingCode = ""),
+                        statusBanner = RuntimeStrings.pairedWithDaemon(),
+                    )
+                }
+                appContext?.let { HoloVoiceConfigStore.save(it, updated) }
+                restartSession(updated)
+            } else {
+                _state.update { it.copy(statusBanner = RuntimeStrings.pairingRejected()) }
+            }
+        }
+    }
+
+    fun refreshPhoneCompanionPairingUrl() {
+        val cfg = _state.value.providerConfig
+        scope.launch {
+            val code = daemonClient.requestPairingCode(cfg)
+            val webUrl = if (code != null) {
+                HoloVoiceDaemonClient.toHttpUrl(cfg.daemonUrl, "/companion?code=$code")
+            } else {
+                phoneCompanionReceiver.endpointUrl
+            }
+            _state.update {
+                it.copy(
+                    phoneCompanionEndpoint = phoneCompanionReceiver.endpointUrl,
+                    phoneCompanionPairingUrl = webUrl,
+                )
+            }
+        }
+    }
+
+    fun refreshTranslatorStatus() {
+        val cfg = _state.value.providerConfig
+        translationScope.launch {
+            val (reachable, detail) = translator.probeTranslator(cfg)
+            _state.update {
+                it.copy(
+                    translatorReachable = reachable,
+                    translatorStatusDetail = detail,
+                )
+            }
+        }
+    }
+
+    fun setComputeTier(tier: ComputeTier) {
+        _state.update { machine.setComputeTier(it, tier) }
+        val updated = _state.value.providerConfig
+        appContext?.let { HoloVoiceConfigStore.save(it, updated) }
+        restartSession(updated)
+    }
+
+    fun setAudioSourceMode(mode: AudioSourceMode) {
+        _state.update { machine.setAudioSourceMode(it, mode) }
+        val updated = _state.value.providerConfig
+        appContext?.let { HoloVoiceConfigStore.save(it, updated) }
+        if (_state.value.micStreaming) {
+            startRealAudioCapture()
+        }
     }
 
     fun restartSession(config: ProviderConfig = _state.value.providerConfig) {
-        demoSimulator.stop()
         daemonClient.disconnectWebSocket()
-        audioStreamer.stop()
+        directCloudClient.disconnect()
+        phoneCompanionReceiver.stop()
+        stopAudioCapture()
+        translator.reset()
+        refreshTranslatorStatus()
 
-        if (config.provider == ProviderKind.DEMO) {
-            _state.update { it.copy(connectionStatus = ConnectionStatus.DEMO_LOCAL) }
-            demoSimulator.start(scope) { segment ->
-                _state.update { cur -> machine.ingestCaption(cur, segment) }
-            }
-            if (_state.value.micStreaming) {
-                startAudioStream(preferLoopback = true, stereoSplit = config.dualChannelStereoSplit)
+        if (!_state.value.micPermissionGranted) {
+            _state.update {
+                it.copy(
+                    activeComputeTier = config.provider.tier,
+                    connectionStatus = ConnectionStatus.PERMISSION_REQUIRED,
+                    statusBanner = RuntimeStrings.micPermissionRequired(),
+                )
             }
             return
         }
 
-        _state.update { it.copy(connectionStatus = ConnectionStatus.CONNECTING) }
+        when (config.provider) {
+            ProviderKind.ON_DEVICE_SHERPA -> startOnDeviceOfflineSession(config)
+            ProviderKind.MAC_LAN_DAEMON -> startDaemonSession(config, ComputeTier.MAC_LAN)
+            ProviderKind.PHONE_COMPANION -> startPhoneCompanionSession(config)
+            ProviderKind.OPENAI_REALTIME,
+            ProviderKind.DOUBAO_REALTIME,
+            ProviderKind.DEEPGRAM_NOVA3,
+            -> startCloudRealtimeSession(config)
+        }
+    }
+
+    private fun startOnDeviceOfflineSession(config: ProviderConfig) {
+        val ready = onDeviceEngine.isReady || _state.value.modelStatus.ready
+        if (!ready) {
+            _state.update {
+                it.copy(
+                    activeComputeTier = ComputeTier.ON_DEVICE_OFFLINE,
+                    connectionStatus = ConnectionStatus.ON_DEVICE_MODELS_MISSING,
+                    statusBanner = RuntimeStrings.offlineModelsMissingBanner(),
+                )
+            }
+            return
+        }
+        _state.update {
+            it.copy(
+                activeComputeTier = ComputeTier.ON_DEVICE_OFFLINE,
+                connectionStatus = ConnectionStatus.ON_DEVICE_READY,
+            )
+        }
+        startRealAudioCapture()
+    }
+
+    private fun startDaemonSession(config: ProviderConfig, tier: ComputeTier) {
+        _state.update {
+            it.copy(
+                activeComputeTier = tier,
+                connectionStatus = ConnectionStatus.CONNECTING,
+            )
+        }
+
         scope.launch {
             val health = daemonClient.fetchHealth(config)
             if (health != null) {
-                _state.update {
-                    it.copy(
-                        providerReadiness = health.readiness,
-                        statusBanner = "Connected to holovoice-daemon v${health.version} (${config.provider.displayName})",
+                _state.update { cur ->
+                    cur.copy(
+                        providerReadiness = health.readiness.copy(onDevice = cur.modelStatus.ready),
+                        translatorReachable = health.readiness.translatorReady || cur.translatorReachable,
+                        translatorStatusDetail = if (health.readiness.translatorReady) {
+                            RuntimeStrings.translatorDaemonActive(health.readiness.translatorProvider)
+                        } else {
+                            cur.translatorStatusDetail
+                        },
+                        statusBanner = RuntimeStrings.connectedToDaemon(health.version, config.provider.displayName),
                     )
                 }
                 daemonClient.patchConfig(config)
@@ -97,46 +459,279 @@ class HoloVoiceController(
 
         daemonClient.connectWebSocket(
             config = config,
+            sourceRole = "wearer_mic",
             onConnected = {
                 _state.update { it.copy(connectionStatus = ConnectionStatus.CONNECTED) }
-                if (_state.value.micStreaming) {
-                    startAudioStream(preferLoopback = false, stereoSplit = config.dualChannelStereoSplit)
+                // Replay buffered 1.0s PCM audio seamlessly into reconnected stream
+                val replay = pcmReplayRing.snapshotBytes()
+                if (replay.isNotEmpty()) {
+                    daemonClient.sendPcmBinary(replay)
                 }
+                startRealAudioCapture()
             },
             onEvent = { event ->
                 _state.update { cur -> machine.applyServerEvent(cur, event) }
+                if (event is HoloVoiceProtocol.ServerEvent.CaptionUpdate && event.segment.translation.isNullOrBlank()) {
+                    scheduleTranslationIfNeeded(event.segment)
+                }
             },
             onDisconnected = { reason ->
+                handleRemoteTierDisconnect(config, reason ?: RuntimeStrings.daemonUnreachable())
+            },
+        )
+    }
+
+    private fun startPhoneCompanionSession(config: ProviderConfig) {
+        _state.update {
+            it.copy(
+                activeComputeTier = ComputeTier.PHONE_COMPANION,
+                phoneCompanionEndpoint = phoneCompanionReceiver.endpointUrl,
+                connectionStatus = ConnectionStatus.CONNECTING,
+                statusBanner = RuntimeStrings.phoneCompanionReady(phoneCompanionReceiver.endpointUrl),
+            )
+        }
+        refreshPhoneCompanionPairingUrl()
+
+        // Always start standalone Space Pro LAN WS receiver (:9490) for zero-Mac phone companion streaming
+        phoneCompanionReceiver.start(
+            scope = scope,
+            onClientConnected = { peer ->
                 _state.update {
                     it.copy(
-                        connectionStatus = ConnectionStatus.RECONNECTING,
-                        statusBanner = "Daemon unreachable (${reason ?: "offline"}) — running Demo Simulator fallback",
+                        phoneCompanionConnected = true,
+                        connectionStatus = ConnectionStatus.CONNECTED,
+                        statusBanner = RuntimeStrings.phoneCompanionConnected(peer),
                     )
                 }
-                demoSimulator.start(scope) { segment ->
+            },
+            onAudio = { packet ->
+                phoneCompanionLastSpeakerName = packet.speakerName
+                _state.update { machine.updateMicRms(it, packet.rms) }
+                if (onDeviceEngine.isReady) {
+                    onDeviceEngine.acceptAudio(packet.floatSamples, packet.samples, packet.rms, packet.timestampMs)
+                } else {
+                    daemonClient.sendPcmBinary(packet.pcm16Bytes)
+                }
+            },
+            onClientDisconnected = {
+                _state.update {
+                    it.copy(
+                        phoneCompanionConnected = false,
+                        statusBanner = RuntimeStrings.phoneCompanionDisconnected(),
+                    )
+                }
+            },
+            onError = { err ->
+                _state.update { it.copy(statusBanner = err) }
+            },
+        )
+
+        // Also connect to daemon if reachable so phone -> :9488/companion relays seamlessly
+        scope.launch {
+            val health = daemonClient.fetchHealth(config)
+            if (health != null) {
+                startDaemonSession(config, ComputeTier.PHONE_COMPANION)
+            } else if (onDeviceEngine.isReady) {
+                _state.update { it.copy(connectionStatus = ConnectionStatus.ON_DEVICE_READY) }
+                startRealAudioCapture()
+            }
+        }
+    }
+
+    private fun startCloudRealtimeSession(config: ProviderConfig) {
+        // Direct Cloud Realtime when user supplies a direct API key on Space Pro
+        if (config.cloudApiKey.isNotBlank()) {
+            _state.update {
+                it.copy(
+                    activeComputeTier = ComputeTier.CLOUD_REALTIME,
+                    connectionStatus = ConnectionStatus.CONNECTING,
+                )
+            }
+            val started = directCloudClient.connect(
+                config = config,
+                onConnected = {
+                    _state.update {
+                        it.copy(
+                            connectionStatus = ConnectionStatus.CONNECTED,
+                            statusBanner = RuntimeStrings.directCloudConnected(config.provider.displayName),
+                        )
+                    }
+                    val replay = pcmReplayRing.snapshotBytes()
+                    if (replay.isNotEmpty()) {
+                        directCloudClient.sendPcm16kMono(replay)
+                    }
+                    startRealAudioCapture()
+                },
+                onCaption = { segment ->
                     _state.update { cur -> machine.ingestCaption(cur, segment) }
+                    scheduleTranslationIfNeeded(segment)
+                },
+                onDisconnected = { reason ->
+                    handleRemoteTierDisconnect(config, reason ?: RuntimeStrings.cloudRealtimeClosed())
+                },
+            )
+            if (started) return
+        }
+
+        // Otherwise route Cloud Realtime through Mac daemon (which holds env API keys securely)
+        startDaemonSession(config, ComputeTier.CLOUD_REALTIME)
+    }
+
+    private fun handleRemoteTierDisconnect(config: ProviderConfig, reason: String) {
+        // Failover seamlessly to Tier 1 On-Device Offline with 1.0s PCM replay ring (NEVER demo fake!)
+        if (config.autoRouteComputeTier && onDeviceEngine.isReady) {
+            _state.update {
+                it.copy(
+                    activeComputeTier = ComputeTier.ON_DEVICE_OFFLINE,
+                    connectionStatus = ConnectionStatus.ON_DEVICE_READY,
+                    statusBanner = RuntimeStrings.failoverToOnDevice(reason),
+                )
+            }
+            val replayBytes = pcmReplayRing.snapshotBytes()
+            if (replayBytes.isNotEmpty()) {
+                val shorts = PcmAudioStreamer.littleEndianBytesToShorts(replayBytes)
+                val floats = PcmAudioStreamer.shortsToFloatSamples(shorts)
+                val rms = PcmAudioStreamer.computeRms(shorts, stereoSplit = false).first
+                onDeviceEngine.acceptAudio(floats, shorts, rms, System.currentTimeMillis())
+            }
+            if (!_state.value.micStreaming) {
+                startRealAudioCapture()
+            }
+        } else {
+            _state.update {
+                it.copy(
+                    connectionStatus = ConnectionStatus.RECONNECTING,
+                    statusBanner = RuntimeStrings.reconnectingNeedOfflineModels(reason),
+                )
+            }
+        }
+    }
+
+    private fun startRealAudioCapture() {
+        val ctx = appContext ?: return
+        val cur = _state.value
+        if (!cur.micPermissionGranted) {
+            _state.update { it.copy(connectionStatus = ConnectionStatus.PERMISSION_REQUIRED, micStreaming = false) }
+            return
+        }
+
+        HoloVoiceAudioService.start(ctx, RuntimeStrings.tierLabel(cur.activeComputeTier, ctx))
+        _state.update { machine.setMicStreaming(it, true) }
+
+        audioStreamer.start(
+            scope = scope,
+            context = ctx,
+            sourceMode = cur.providerConfig.audioSourceMode,
+            stereoSplit = cur.providerConfig.dualChannelStereoSplit,
+            onChunk = { chunk -> handleAudioChunk(chunk) },
+            onError = { err, msg ->
+                _state.update {
+                    it.copy(
+                        micStreaming = false,
+                        micRmsLevel = 0f,
+                        connectionStatus = if (err == PcmAudioStreamer.CaptureError.PERMISSION_REQUIRED) {
+                            ConnectionStatus.PERMISSION_REQUIRED
+                        } else {
+                            ConnectionStatus.ERROR
+                        },
+                        statusBanner = msg,
+                    )
                 }
             },
         )
     }
 
-    private fun startAudioStream(preferLoopback: Boolean, stereoSplit: Boolean) {
-        audioStreamer.start(
-            scope = scope,
-            context = appContext,
-            preferLoopback = preferLoopback,
-            stereoSplit = stereoSplit,
-        ) { chunk ->
-            _state.update { cur -> machine.updateMicRms(cur, chunk.rms) }
-            synchronized(enrollmentSamples) {
-                if (_state.value.voiceprintModal.stage == dev.holovoice.xr.model.VoiceprintStage.RECORDING) {
-                    for (s in chunk.samples) {
-                        if (enrollmentSamples.size < 48_000) enrollmentSamples.add(s)
-                    }
+    private fun stopAudioCapture() {
+        audioStreamer.stop()
+        appContext?.let { HoloVoiceAudioService.stop(it) }
+        _state.update { machine.setMicStreaming(it, false) }
+    }
+
+    private fun handleAudioChunk(chunk: PcmAudioStreamer.AudioChunk) {
+        val cur = _state.value
+        _state.update { machine.updateMicRms(it, chunk.rms) }
+
+        val monoShorts = if (chunk.channels == 2) PcmAudioStreamer.downmixStereoToMono(chunk.samples) else chunk.samples
+        val monoBytes = if (chunk.channels == 2) PcmAudioStreamer.shortsToLittleEndianBytes(monoShorts) else chunk.pcm16Bytes
+        pcmReplayRing.append(monoBytes)
+
+        // Handle real microphone enrollment when daemon-backed (when on-device CAM++ is unavailable)
+        if (daemonEnrollingActive) {
+            handleDaemonEnrollmentChunk(monoShorts, chunk.rms)
+            return
+        }
+
+        // Handle real VAD-gated on-device enrollment when active
+        if (cur.voiceprintModal.stage == VoiceprintStage.RECORDING && onDeviceEngine.isReady) {
+            onDeviceEngine.acceptAudio(chunk.floatSamples, monoShorts, chunk.rms, chunk.timestampMs)
+            return
+        }
+
+        when (cur.activeComputeTier) {
+            ComputeTier.ON_DEVICE_OFFLINE -> {
+                onDeviceEngine.acceptAudio(chunk.floatSamples, monoShorts, chunk.rms, chunk.timestampMs)
+            }
+
+            ComputeTier.MAC_LAN -> {
+                if (cur.connectionStatus == ConnectionStatus.CONNECTED) {
+                    daemonClient.sendPcmBinary(chunk.pcm16Bytes)
+                }
+                emitEnergyVadFallback(chunk.rms, chunk.timestampMs)
+            }
+
+            ComputeTier.PHONE_COMPANION -> {
+                if (cur.connectionStatus == ConnectionStatus.CONNECTED && !cur.phoneCompanionConnected) {
+                    daemonClient.sendPcmBinary(chunk.pcm16Bytes)
+                } else if (onDeviceEngine.isReady && !cur.phoneCompanionConnected) {
+                    onDeviceEngine.acceptAudio(chunk.floatSamples, monoShorts, chunk.rms, chunk.timestampMs)
                 }
             }
-            if (_state.value.providerConfig.provider != ProviderKind.DEMO && _state.value.connectionStatus == ConnectionStatus.CONNECTED) {
-                daemonClient.sendPcmBinary(chunk.pcm16Bytes)
+
+            ComputeTier.CLOUD_REALTIME -> {
+                if (cur.providerConfig.cloudApiKey.isNotBlank()) {
+                    directCloudClient.sendPcm16kMono(monoBytes)
+                } else if (cur.connectionStatus == ConnectionStatus.CONNECTED) {
+                    daemonClient.sendPcmBinary(chunk.pcm16Bytes)
+                }
+                emitEnergyVadFallback(chunk.rms, chunk.timestampMs)
+            }
+        }
+    }
+
+    private fun emitEnergyVadFallback(rms: Float, timestampMs: Long) {
+        val speechActive = rms >= 0.025f
+        _state.update { machine.updateVadTelemetry(it, speechActive, rms, timestampMs) }
+        _vadTelemetry.tryEmit(
+            VadTelemetry(
+                active = speechActive,
+                energy = rms,
+                timestampMs = timestampMs,
+                activeSpeakerId = _state.value.latestSpeakerId,
+            ),
+        )
+    }
+
+    private fun scheduleTranslationIfNeeded(segment: CaptionSegment) {
+        val cfg = _state.value.providerConfig
+        if (!cfg.bilingualEnabled || !segment.translation.isNullOrBlank()) return
+        translationScope.launch {
+            val result = translator.translateUtterance(
+                utteranceId = segment.utteranceId,
+                text = segment.text,
+                sourceLang = segment.lang,
+                isFinal = segment.isFinal,
+                config = cfg,
+            )
+            if (result != null) {
+                _state.update { cur ->
+                    machine.attachTranslation(
+                        state = cur,
+                        utteranceId = result.utteranceId,
+                        translation = result.translatedText,
+                        targetLang = result.targetLang,
+                        isPartial = result.isPartial,
+                    ).copy(translatorReachable = true)
+                }
             }
         }
     }
@@ -152,28 +747,20 @@ class HoloVoiceController(
         val cfg = _state.value.providerConfig
         appContext?.let { HoloVoiceConfigStore.save(it, cfg) }
         daemonClient.sendProviderSelect(cfg.provider, cfg.targetLang, cfg.bilingualEnabled)
+        refreshTranslatorStatus()
     }
 
     fun toggleMicStreaming() {
-        _state.update { machine.toggleMicStreaming(it) }
-        val s = _state.value
-        if (s.micStreaming) {
-            startAudioStream(
-                preferLoopback = s.providerConfig.provider == ProviderKind.DEMO,
-                stereoSplit = s.providerConfig.dualChannelStereoSplit,
-            )
+        val currentlyStreaming = _state.value.micStreaming
+        if (currentlyStreaming) {
+            stopAudioCapture()
         } else {
-            audioStreamer.stop()
-            _state.update { machine.updateMicRms(it, 0f) }
+            startRealAudioCapture()
         }
     }
 
-    fun panViewerYaw(deltaDeg: Float) {
-        _state.update { machine.setViewerYaw(it, it.viewerYawDeg + deltaDeg) }
-    }
-
-    fun resetViewerYaw() {
-        _state.update { machine.setViewerYaw(it, 0f) }
+    fun updateHeadPose(yawDeg: Float, pitchDeg: Float) {
+        _state.update { machine.updateHeadPose(it, yawDeg, pitchDeg) }
     }
 
     fun focusSpeaker(speakerId: String) {
@@ -188,17 +775,22 @@ class HoloVoiceController(
         _state.update { machine.applyFaceBoxToSpeaker(it, speakerId, box) }
     }
 
-    fun togglePinSpeaker(speakerId: String) {
-        val current = _state.value.speakers.firstOrNull { it.id == speakerId } ?: return
-        if (current.anchor.pinned) {
-            _state.update { machine.unpinSpeaker(it, speakerId) }
-            val updated = _state.value.speakers.firstOrNull { it.id == speakerId }?.anchor ?: return
-            daemonClient.sendSpeakerAnchor(speakerId, updated)
-            return
+    fun applyTrackedFaceAnchor(speakerId: String, anchor: SpatialAnchor3D, faceTrackId: String? = null) {
+        _state.update { machine.applyTrackedFaceAnchor(it, speakerId, anchor, faceTrackId) }
+    }
+
+    fun pinSpeakerAtGaze(
+        speakerId: String,
+        headYawDeg: Float = _state.value.viewerYawDeg,
+        headPitchDeg: Float = _state.value.viewerPitchDeg,
+        distanceM: Float = 1.65f,
+    ) {
+        _state.update {
+            machine.pinSpeakerAtCurrentGaze(it, speakerId, headYawDeg, headPitchDeg, distanceM)
         }
-        _state.update { machine.pinSpeakerAtCurrentGaze(it, speakerId) }
         val pinnedAnchor = _state.value.speakers.firstOrNull { it.id == speakerId }?.anchor ?: return
         daemonClient.sendSpeakerAnchor(speakerId, pinnedAnchor)
+        persistSpeakersAsync()
         scope.launch {
             val worldUuid = PicoWorldAnchorBridge.tryCreateWorldAnchor(speakerId, pinnedAnchor)
             if (worldUuid != null) {
@@ -206,26 +798,51 @@ class HoloVoiceController(
                     machine.pinSpeakerAtCurrentGaze(
                         state = cur,
                         speakerId = speakerId,
+                        headYawDeg = headYawDeg,
+                        headPitchDeg = headPitchDeg,
                         distanceM = pinnedAnchor.distanceM,
                         worldAnchorUuid = worldUuid,
                     )
                 }
+                persistSpeakersAsync()
             }
-            if (_state.value.providerConfig.provider != ProviderKind.DEMO) {
+            if (_state.value.activeComputeTier == ComputeTier.MAC_LAN) {
                 daemonClient.postSpeakerAnchor(_state.value.providerConfig, speakerId, pinnedAnchor)
             }
         }
+    }
+
+    fun unpinSpeaker(speakerId: String) {
+        val oldUuid = _state.value.speakers.firstOrNull { it.id == speakerId }?.anchor?.worldAnchorUuid
+        _state.update { machine.unpinSpeaker(it, speakerId) }
+        val updated = _state.value.speakers.firstOrNull { it.id == speakerId }?.anchor ?: return
+        daemonClient.sendSpeakerAnchor(speakerId, updated)
+        persistSpeakersAsync()
+        if (!oldUuid.isNullOrBlank()) {
+            scope.launch { PicoWorldAnchorBridge.tryRemoveWorldAnchor(oldUuid) }
+        }
+    }
+
+    fun togglePinSpeaker(speakerId: String) {
+        val current = _state.value.speakers.firstOrNull { it.id == speakerId } ?: return
+        if (current.anchor.pinned) {
+            unpinSpeaker(speakerId)
+        } else {
+            pinSpeakerAtGaze(speakerId)
+        }
+    }
+
+    fun assignSpeakerSeat(speakerId: String, azimuthDeg: Float, distanceM: Float = 1.65f) {
+        _state.update { machine.assignSpeakerSeat(it, speakerId, azimuthDeg, distanceM) }
+        val updated = _state.value.speakers.firstOrNull { it.id == speakerId }?.anchor ?: return
+        daemonClient.sendSpeakerAnchor(speakerId, updated)
+        persistSpeakersAsync()
     }
 
     // ---- Galgame Mode ----
 
     fun toggleGalgameBacklog() {
         _state.update { machine.toggleGalgameBacklog(it) }
-    }
-
-    fun selectQuickReply(choice: QuickReplyChoice) {
-        val nextStart = (_state.value.segments.lastOrNull()?.endMs ?: 20_000L) + 800L
-        _state.update { machine.selectQuickReply(it, choice, nextStart) }
     }
 
     // ---- Feishu Calm Mode ----
@@ -259,11 +876,23 @@ class HoloVoiceController(
         val newName = _state.value.renameDraft.trim()
         _state.update { machine.commitRenameSpeaker(it) }
         if (targetId != null && newName.isNotEmpty()) {
-            daemonClient.sendSpeakerRename(targetId, newName)
-            if (_state.value.providerConfig.provider != ProviderKind.DEMO) {
-                scope.launch {
-                    daemonClient.patchSpeakerName(_state.value.providerConfig, targetId, newName)
-                }
+            syncSpeakerRename(targetId, newName)
+        }
+    }
+
+    fun renameSpeakerQuick(speakerId: String, newName: String) {
+        val cleaned = newName.trim()
+        if (cleaned.isEmpty()) return
+        _state.update { machine.renameSpeakerDirect(it, speakerId, cleaned) }
+        syncSpeakerRename(speakerId, cleaned)
+    }
+
+    private fun syncSpeakerRename(speakerId: String, newName: String) {
+        persistSpeakersAsync()
+        daemonClient.sendSpeakerRename(speakerId, newName)
+        if (_state.value.activeComputeTier == ComputeTier.MAC_LAN) {
+            scope.launch {
+                daemonClient.patchSpeakerName(_state.value.providerConfig, speakerId, newName)
             }
         }
     }
@@ -281,7 +910,7 @@ class HoloVoiceController(
                 val outDir = File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, "exports").apply { mkdirs() }
                 val file = File(outDir, "holovoice-transcript.${format.extension}")
                 file.writeText(content)
-                _state.update { it.copy(statusBanner = "Saved ${format.label} export (${file.name})") }
+                _state.update { it.copy(statusBanner = RuntimeStrings.savedExportBanner(format.label, file.name)) }
             }
         }
     }
@@ -290,70 +919,138 @@ class HoloVoiceController(
         _state.update { machine.closeExportPreview(it) }
     }
 
-    // ---- 3-Second Register My Voice Onboarding (CE-011) ----
+    // ---- Real >=2.5s VAD-Gated CAM++ Voiceprint Enrollment (ZERO Sine Waves!) ----
 
     fun openVoiceprintModal() {
         _state.update { machine.openVoiceprintModal(it) }
     }
 
     fun startVoiceprintEnrollment() {
-        enrollmentJob?.cancel()
-        synchronized(enrollmentSamples) { enrollmentSamples.clear() }
+        val cur = _state.value
+        if (!cur.micPermissionGranted) {
+            _state.update { machine.failVoiceprintEnrollment(it, RuntimeStrings.enrollNeedsMicPermission()) }
+            return
+        }
+        if (!cur.micStreaming) {
+            startRealAudioCapture()
+        }
+
         _state.update { machine.startVoiceprintRecording(it) }
 
-        enrollmentJob = scope.launch {
-            val totalMs = 3000L
-            val stepMs = 120L
-            var elapsed = 0L
-            var sampleCursor = 0L
-            while (elapsed < totalMs) {
-                delay(stepMs)
-                elapsed += stepMs
-                val liveRms = _state.value.micRmsLevel
-                val syntheticFrame = PcmAudioStreamer.synthesizeVocalFrame(1920, sampleCursor)
-                sampleCursor += 1920
-                val rms = if (liveRms > 0.04f) liveRms else PcmAudioStreamer.computeRms(syntheticFrame, false).first
-                synchronized(enrollmentSamples) {
-                    if (enrollmentSamples.size < 48_000) {
-                        for (s in syntheticFrame) {
-                            if (enrollmentSamples.size < 48_000) enrollmentSamples.add(s)
+        if (onDeviceEngine.isReady && onDeviceEngine.hasSpeakerExtractor) {
+            daemonEnrollingActive = false
+            onDeviceEngine.startVoiceprintEnrollment(
+                targetVoicedMs = 2500L,
+                onProgress = { prog ->
+                    _state.update {
+                        machine.updateVoiceprintProgress(
+                            state = it,
+                            voicedDurationMs = prog.voicedDurationMs,
+                            rms = prog.rms,
+                            vadActive = prog.vadActive,
+                        )
+                    }
+                },
+                onComplete = { result ->
+                    _state.update {
+                        machine.completeVoiceprintEnrollment(it, result.embedding, result.confidence)
+                    }
+                    persistSpeakersAsync()
+                    val cfg = _state.value.providerConfig
+                    if (cfg.daemonUrl.isNotBlank() && _state.value.activeComputeTier != ComputeTier.ON_DEVICE_OFFLINE) {
+                        scope.launch {
+                            daemonClient.enrollVoiceprint(
+                                config = cfg,
+                                speakerId = SpeakerClusteringEngine.SELF_SPEAKER_ID,
+                                name = _state.value.selfSpeaker.name,
+                                durationMs = result.voicedDurationMs,
+                                pcmBytes = PcmAudioStreamer.shortsToLittleEndianBytes(result.pcmSamples),
+                                embedding = result.embedding,
+                            )
                         }
                     }
-                }
-                _state.update { machine.updateVoiceprintProgress(it, elapsed, rms) }
+                },
+                onFailed = { errorMsg ->
+                    _state.update { machine.failVoiceprintEnrollment(it, errorMsg) }
+                },
+            )
+            return
+        }
+
+        // Fallback when CAM++ ONNX is not pushed locally: require live Mac daemon with real speech PCM
+        if (cur.connectionStatus == ConnectionStatus.CONNECTED) {
+            synchronized(daemonEnrollShorts) { daemonEnrollShorts.clear() }
+            daemonEnrollingActive = true
+        } else {
+            _state.update {
+                machine.failVoiceprintEnrollment(it, RuntimeStrings.enrollNeedsCamppOrDaemon())
             }
+        }
+    }
 
-            val captured: ShortArray = synchronized(enrollmentSamples) { enrollmentSamples.toShortArray() }
-            val embedding = machine.clusteringEngine.extractVoiceprintEmbedding(captured, 16000)
-            _state.update { machine.completeVoiceprintEnrollment(it, embedding, confidence = 0.97f) }
-
-            val cfg = _state.value.providerConfig
-            if (cfg.provider != ProviderKind.DEMO) {
-                daemonClient.enrollVoiceprint(
-                    config = cfg,
-                    speakerId = SpeakerClusteringEngine.SELF_SPEAKER_ID,
-                    name = _state.value.selfSpeaker.name,
-                    durationMs = totalMs,
-                    pcmBytes = PcmAudioStreamer.shortsToLittleEndianBytes(captured),
-                )
+    private fun handleDaemonEnrollmentChunk(monoShorts: ShortArray, rms: Float) {
+        val isVoiced = rms >= 0.022f
+        val voicedMs: Long
+        var completedPcm: ShortArray? = null
+        synchronized(daemonEnrollShorts) {
+            if (isVoiced) {
+                for (s in monoShorts) {
+                    if (daemonEnrollShorts.size < 48_000) daemonEnrollShorts.add(s)
+                }
+            }
+            voicedMs = (daemonEnrollShorts.size.toLong() * 1000L) / 16_000L
+            if (voicedMs >= 2500L) {
+                completedPcm = daemonEnrollShorts.toShortArray()
+                daemonEnrollShorts.clear()
+                daemonEnrollingActive = false
+            }
+        }
+        _state.update {
+            machine.updateVoiceprintProgress(it, voicedMs, rms, isVoiced)
+        }
+        val pcm = completedPcm ?: return
+        val cfg = _state.value.providerConfig
+        scope.launch {
+            val ok = daemonClient.enrollVoiceprint(
+                config = cfg,
+                speakerId = SpeakerClusteringEngine.SELF_SPEAKER_ID,
+                name = _state.value.selfSpeaker.name,
+                durationMs = voicedMs,
+                pcmBytes = PcmAudioStreamer.shortsToLittleEndianBytes(pcm),
+            )
+            if (ok) {
+                _state.update {
+                    machine.completeVoiceprintEnrollment(it, emptyList(), confidence = 0.94f)
+                }
+                persistSpeakersAsync()
+            } else {
+                _state.update {
+                    machine.failVoiceprintEnrollment(it, RuntimeStrings.enrollDaemonRejected())
+                }
             }
         }
     }
 
     fun resetVoiceprint() {
-        enrollmentJob?.cancel()
+        onDeviceEngine.cancelVoiceprintEnrollment()
+        daemonEnrollingActive = false
         _state.update { machine.resetVoiceprint(it) }
+        scope.launch(Dispatchers.IO) {
+            voiceprintStore?.clearSelfVoiceprint()
+        }
     }
 
     fun closeVoiceprintModal() {
-        enrollmentJob?.cancel()
+        onDeviceEngine.cancelVoiceprintEnrollment()
+        daemonEnrollingActive = false
         _state.update { machine.closeVoiceprintModal(it) }
     }
 
-    // ---- Provider & Audio Settings Modal (CE-011) ----
+    // ---- Provider, Compute Tier & Translation Settings Modal ----
 
     fun openProviderModal() {
         _state.update { machine.openProviderModal(it) }
+        refreshTranslatorStatus()
     }
 
     fun updateProviderDraft(transform: (ProviderModalState) -> ProviderModalState) {
@@ -362,12 +1059,17 @@ class HoloVoiceController(
 
     fun applyProviderModal() {
         val before = _state.value.providerConfig
+        val pendingPairCode = _state.value.providerModal.draftPairingCode.trim()
         _state.update { machine.applyProviderModal(it) }
         val after = _state.value.providerConfig
         if (_state.value.providerModal.validationError == null) {
             appContext?.let { HoloVoiceConfigStore.save(it, after) }
-            if (before != after) {
+            if (pendingPairCode.isNotEmpty() && after.pairingToken.isBlank()) {
+                claimPairingCode(pendingPairCode)
+            } else if (before != after) {
                 restartSession(after)
+            } else {
+                refreshTranslatorStatus()
             }
         }
     }
@@ -386,6 +1088,13 @@ class HoloVoiceController(
             format = format,
             includeTranslation = _state.value.providerConfig.bilingualEnabled,
         )
+
+    private fun persistSpeakersAsync() {
+        val snapshot = _state.value.speakers
+        scope.launch(Dispatchers.IO) {
+            voiceprintStore?.saveSpeakers(snapshot)
+        }
+    }
 
     companion object {
         val shared: HoloVoiceController by lazy { HoloVoiceController() }

@@ -4,127 +4,137 @@ import dev.holovoice.xr.model.SpatialAnchor3D
 import dev.holovoice.xr.model.SpeakerProfile
 import dev.holovoice.xr.model.SpeakerRole
 import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Pure-Kotlin online speaker diarization, color allocation, 400ms flicker hysteresis,
- * dual-TX stereo L/R channel splitting, and 3-second voiceprint enrollment engine.
+ * Online 192-dim CAM++ speaker clustering, EMA centroid updating, 400ms flicker hysteresis,
+ * minimum 1.0s clean-speech gate (prevents short-utterance `Speaker N` thrashing),
+ * and dual-TX stereo L/R channel split.
+ *
+ * ZERO hardcoded demo personas (no Alice / Kenji / Mina).
  */
 class SpeakerClusteringEngine(
-    private val matchThreshold: Float = 0.72f,
-    private val selfNearFieldBias: Float = 0.08f,
-    private val flickerHysteresisMs: Long = 400L,
+    private val matchThreshold: Float = DEFAULT_MATCH_THRESHOLD,
+    private val centroidEmaAlpha: Float = DEFAULT_CENTROID_EMA_ALPHA,
+    private val minClusterSpeechMs: Long = DEFAULT_MIN_CLUSTER_SPEECH_MS,
+    private val selfNearFieldBias: Float = DEFAULT_SELF_NEAR_FIELD_BIAS,
+    private val flickerHysteresisMs: Long = DEFAULT_FLICKER_HYSTERESIS_MS,
 ) {
     companion object {
         const val SELF_SPEAKER_ID = "me"
         const val SELF_COLOR_HEX = "#38BDF8"
+        const val EMBEDDING_DIM = 192
+        const val DEFAULT_MATCH_THRESHOLD = 0.52f
+        const val DEFAULT_CENTROID_EMA_ALPHA = 0.15f
+        const val DEFAULT_MIN_CLUSTER_SPEECH_MS = 1000L
+        const val DEFAULT_SELF_NEAR_FIELD_BIAS = 0.08f
+        const val DEFAULT_FLICKER_HYSTERESIS_MS = 400L
 
-        // Calm, color-blind-distinguishable Cloud Crystal speaker hues aligned with holovoice-daemon (#40)
+        // Calm, color-blind-distinguishable Cloud Crystal speaker hues for dynamically discovered interlocutors
         val CANONICAL_PALETTE: List<String> = listOf(
-            "#A78BFA", // Alice (Soft Violet)
-            "#34D399", // Kenji (Mint Emerald)
-            "#F472B6", // Mina (Rose Petal)
+            "#A78BFA", // Soft Violet
+            "#34D399", // Mint Emerald
+            "#F472B6", // Rose Petal
             "#F59E0B", // Amber Gold
             "#2DD4BF", // Teal Mist
             "#818CF8", // Periwinkle
             "#FB7185", // Coral Glow
         )
 
-        val CANONICAL_SPEAKER_COLORS: Map<String, String> = mapOf(
-            "me" to SELF_COLOR_HEX,
-            "alice" to "#A78BFA",
-            "kenji" to "#34D399",
-            "mina" to "#F472B6",
+        fun defaultSelfSpeaker(): SpeakerProfile = SpeakerProfile(
+            id = SELF_SPEAKER_ID,
+            name = "Me",
+            role = SpeakerRole.SELF,
+            colorHex = SELF_COLOR_HEX,
+            enrolled = false,
+            confidence = 0.96f,
+            anchor = SpatialAnchor3D(
+                azimuthDeg = 0f,
+                elevationDeg = -18f,
+                distanceM = 1.25f,
+                pinned = true,
+                x = 0f,
+                y = -0.38f,
+                z = -1.25f,
+                anchorSource = "self_dock",
+            ),
         )
 
-        fun defaultCanonicalSpeakers(): List<SpeakerProfile> = listOf(
-            SpeakerProfile(
-                id = "me",
-                name = "Me",
-                role = SpeakerRole.SELF,
-                colorHex = SELF_COLOR_HEX,
-                enrolled = false,
-                confidence = 0.96f,
-                anchor = SpatialAnchor3D(
-                    azimuthDeg = 0f,
-                    elevationDeg = -18f,
-                    distanceM = 1.25f,
-                    pinned = true,
-                    x = 0f,
-                    y = -0.38f,
-                    z = -1.25f,
-                ),
-            ),
-            SpeakerProfile(
-                id = "alice",
-                name = "Alice",
-                role = SpeakerRole.INTERLOCUTOR,
-                colorHex = "#A78BFA",
-                enrolled = true,
-                confidence = 0.94f,
-                anchor = SpatialAnchor3D(
-                    azimuthDeg = -24f,
-                    elevationDeg = -4f,
-                    distanceM = 1.70f,
-                    pinned = false,
-                    x = -0.69f,
-                    y = -0.35f,
-                    z = -1.55f,
-                ),
-            ),
-            SpeakerProfile(
-                id = "kenji",
-                name = "Kenji",
-                role = SpeakerRole.INTERLOCUTOR,
-                colorHex = "#34D399",
-                enrolled = true,
-                confidence = 0.91f,
-                anchor = SpatialAnchor3D(
-                    azimuthDeg = 14f,
-                    elevationDeg = -3f,
-                    distanceM = 1.85f,
-                    pinned = false,
-                    x = 0.45f,
-                    y = -0.35f,
-                    z = -1.79f,
-                ),
-            ),
-            SpeakerProfile(
-                id = "mina",
-                name = "Mina",
-                role = SpeakerRole.INTERLOCUTOR,
-                colorHex = "#F472B6",
-                enrolled = true,
-                confidence = 0.93f,
-                anchor = SpatialAnchor3D(
-                    azimuthDeg = 42f,
-                    elevationDeg = -5f,
-                    distanceM = 1.95f,
-                    pinned = false,
-                    x = 1.30f,
-                    y = -0.35f,
-                    z = -1.45f,
-                ),
-            ),
-        )
+        fun l2Normalize(values: FloatArray): List<Float> {
+            if (values.isEmpty()) return emptyList()
+            var normSq = 0.0
+            for (v in values) normSq += v.toDouble() * v.toDouble()
+            if (normSq <= 1e-12) return emptyList()
+            val inv = 1.0 / sqrt(normSq)
+            return values.map { (it * inv).toFloat() }
+        }
+
+        fun l2Normalize(values: List<Float>): List<Float> {
+            if (values.isEmpty()) return emptyList()
+            var normSq = 0.0
+            for (v in values) normSq += v.toDouble() * v.toDouble()
+            if (normSq <= 1e-12) return emptyList()
+            val inv = 1.0 / sqrt(normSq)
+            return values.map { (it * inv).toFloat() }
+        }
+
+        /**
+         * Computes an L2-normalized centroid from one or more 192-dim CAM++ voiceprint vectors.
+         */
+        fun averageAndNormalizeEmbeddings(embeddings: List<List<Float>>): List<Float> {
+            val valid = embeddings.filter { it.isNotEmpty() }
+            if (valid.isEmpty()) return emptyList()
+            val dim = valid.first().size
+            val compatible = valid.filter { it.size == dim }
+            if (compatible.isEmpty()) return emptyList()
+            val sum = DoubleArray(dim)
+            for (vec in compatible) {
+                val unit = l2Normalize(vec)
+                if (unit.size == dim) {
+                    for (i in 0 until dim) sum[i] += unit[i].toDouble()
+                }
+            }
+            var normSq = 0.0
+            for (v in sum) normSq += v * v
+            if (normSq <= 1e-12) return emptyList()
+            val inv = 1.0 / sqrt(normSq)
+            return sum.map { (it * inv).toFloat() }
+        }
+
+        /**
+         * Exponential moving average centroid update with unit-sphere L2 re-normalization.
+         */
+        fun emaUpdateCentroid(
+            current: List<Float>,
+            incoming: List<Float>,
+            alpha: Float = DEFAULT_CENTROID_EMA_ALPHA,
+        ): List<Float> {
+            if (current.isEmpty()) return l2Normalize(incoming)
+            if (incoming.isEmpty() || current.size != incoming.size) return current
+            val clampedAlpha = alpha.coerceIn(0.01f, 0.5f)
+            val blended = FloatArray(current.size) { i ->
+                (1f - clampedAlpha) * current[i] + clampedAlpha * incoming[i]
+            }
+            return l2Normalize(blended)
+        }
     }
 
     data class ClassificationResult(
         val speakerId: String,
+        val speakerName: String,
         val confidence: Float,
         val isSelf: Boolean,
         val heldByHysteresis: Boolean = false,
         val createdNewSpeaker: Boolean = false,
+        val updatedCentroid: List<Float>? = null,
+        val shortUtteranceGated: Boolean = false,
     )
 
     private var lastCommittedSpeakerId: String? = null
     private var lastSwitchTimestampMs: Long = Long.MIN_VALUE / 4
 
     fun colorForSpeaker(speakerId: String, existingIndex: Int): String {
-        CANONICAL_SPEAKER_COLORS[speakerId.lowercase()]?.let { return it }
-        if (speakerId.lowercase() == SELF_SPEAKER_ID) return SELF_COLOR_HEX
+        if (speakerId.equals(SELF_SPEAKER_ID, ignoreCase = true)) return SELF_COLOR_HEX
         val safeIdx = abs(existingIndex) % CANONICAL_PALETTE.size
         return CANONICAL_PALETTE[safeIdx]
     }
@@ -146,70 +156,27 @@ class SpeakerClusteringEngine(
     }
 
     /**
-     * Extracts a deterministic 16-dim normalized acoustic signature from PCM16 mono samples
-     * (sub-band spectral energy + zero-crossing rhythm) for lightweight on-device voiceprint matching.
-     */
-    fun extractVoiceprintEmbedding(pcm16Samples: ShortArray, sampleRateHz: Int = 16000): List<Float> {
-        val dims = 16
-        if (pcm16Samples.isEmpty()) return List(dims) { if (it == 0) 1f else 0f }
-
-        val bands = DoubleArray(dims)
-        val n = pcm16Samples.size
-        val step = (n / 512).coerceAtLeast(1)
-        var zeroCrossings = 0
-        var prev = pcm16Samples[0].toInt()
-        var energySum = 0.0
-        var count = 0
-
-        for (i in 0 until n step step) {
-            val v = pcm16Samples[i].toDouble() / 32768.0
-            energySum += v * v
-            val cur = pcm16Samples[i].toInt()
-            if ((prev >= 0 && cur < 0) || (prev < 0 && cur >= 0)) {
-                zeroCrossings++
-            }
-            prev = cur
-
-            // Lightweight Goertzel-style phase projection across 14 vocal frequency bins (120Hz..3600Hz)
-            val t = i.toDouble() / sampleRateHz.coerceAtLeast(8000)
-            for (b in 0 until 14) {
-                val freq = 120.0 + b * 255.0
-                val phase = 2.0 * Math.PI * freq * t
-                bands[b] += abs(v * cos(phase)) + abs(v * sin(phase)) * 0.5
-            }
-            count++
-        }
-
-        val rms = sqrt(energySum / count.coerceAtLeast(1))
-        val zcr = zeroCrossings.toDouble() / count.coerceAtLeast(1)
-        bands[14] = rms * 4.0
-        bands[15] = zcr * 2.5
-
-        var norm = 0.0
-        for (v in bands) norm += v * v
-        val invNorm = if (norm <= 1e-12) 1.0 else 1.0 / sqrt(norm)
-        return bands.map { (it * invNorm).toFloat() }
-    }
-
-    /**
      * Optional dual-TX USB stereo L/R channel split:
      * compares left (host headset mic / Self) vs right (interlocutor wireless TX) RMS energy.
      */
     fun classifyStereoSplit(
         leftRms: Float,
         rightRms: Float,
-        fallbackInterlocutorId: String = "alice",
+        fallbackInterlocutorId: String = "speaker-1",
+        fallbackInterlocutorName: String = "Speaker 1",
     ): ClassificationResult {
         val ratio = leftRms / (leftRms + rightRms + 1e-5f)
         return if (ratio >= 0.56f) {
             ClassificationResult(
                 speakerId = SELF_SPEAKER_ID,
+                speakerName = "Me",
                 confidence = (0.75f + (ratio - 0.56f) * 0.5f).coerceIn(0.75f, 0.99f),
                 isSelf = true,
             )
         } else {
             ClassificationResult(
                 speakerId = fallbackInterlocutorId,
+                speakerName = fallbackInterlocutorName,
                 confidence = (0.75f + (0.56f - ratio) * 0.5f).coerceIn(0.75f, 0.99f),
                 isSelf = false,
             )
@@ -217,46 +184,90 @@ class SpeakerClusteringEngine(
     }
 
     /**
-     * Classifies an incoming vocal embedding against known speakers with near-field Self bias
-     * and 400ms speaker flicker hysteresis so rapid crosstalk doesn't jump spatial captions.
+     * Classifies an incoming 192-dim CAM++ speaker embedding against known centroids:
+     * - Cosine similarity match threshold = 0.52 (default)
+     * - Near-field bias (+0.08) for enrolled wearer `"me"` when RMS is high
+     * - Minimum clean-speech duration gate (`>= 1000ms`): utterances < 1.0s NEVER mutate centroids
+     *   and NEVER spawn new `Speaker N` profiles (zero short-utterance thrashing!)
+     * - EMA centroid update (`alpha = 0.15`) on matched interlocutors when `speechDurationMs >= 1000ms`
+     *   (wearer `"me"` centroid stays locked to enrolled voiceprint unless explicitly re-enrolled)
+     * - 400ms speaker flicker hysteresis
      */
     fun classifyEmbedding(
         embedding: List<Float>,
         nearFieldRms: Float,
         speakers: List<SpeakerProfile>,
         timestampMs: Long,
+        speechDurationMs: Long = DEFAULT_MIN_CLUSTER_SPEECH_MS,
     ): ClassificationResult {
+        val normalized = l2Normalize(embedding)
+        val allowClusterMutation = speechDurationMs >= minClusterSpeechMs
+
         var bestSpeaker: SpeakerProfile? = null
         var bestScore = -1f
 
-        for (speaker in speakers) {
-            if (speaker.voiceprintVector.isEmpty()) continue
-            var score = cosineSimilarity(embedding, speaker.voiceprintVector)
-            if (speaker.isSelf && speaker.enrolled && nearFieldRms >= 0.14f) {
-                score = (score + selfNearFieldBias).coerceAtMost(0.99f)
-            }
-            if (score > bestScore) {
-                bestScore = score
-                bestSpeaker = speaker
+        if (normalized.isNotEmpty()) {
+            for (speaker in speakers) {
+                if (speaker.voiceprintVector.size != normalized.size) continue
+                var score = cosineSimilarity(normalized, speaker.voiceprintVector)
+                if (speaker.isSelf && speaker.enrolled && nearFieldRms >= 0.14f) {
+                    score = (score + selfNearFieldBias).coerceAtMost(0.99f)
+                }
+                if (score > bestScore) {
+                    bestScore = score
+                    bestSpeaker = speaker
+                }
             }
         }
 
         val candidateId: String
+        val candidateName: String
         val candidateIsSelf: Boolean
         val createdNew: Boolean
         val confidence: Float
+        val updatedCentroid: List<Float>?
+        val shortGated: Boolean
 
         if (bestSpeaker != null && bestScore >= matchThreshold) {
             candidateId = bestSpeaker.id
+            candidateName = bestSpeaker.name
             candidateIsSelf = bestSpeaker.isSelf
             createdNew = false
-            confidence = bestScore.coerceIn(0.5f, 0.99f)
+            confidence = bestScore.coerceIn(0.50f, 0.99f)
+            // Keep enrolled wearer "me" centroid anchored; EMA-refine interlocutors on clean >= 1.0s speech
+            updatedCentroid = if (allowClusterMutation && !bestSpeaker.isSelf && normalized.isNotEmpty()) {
+                emaUpdateCentroid(bestSpeaker.voiceprintVector, normalized, centroidEmaAlpha)
+            } else {
+                null
+            }
+            shortGated = !allowClusterMutation
+        } else if (!allowClusterMutation) {
+            // Short utterance (< 1.0s) without a strong match: NEVER spawn a spurious Speaker N!
+            val fallbackSpeaker = speakers.firstOrNull { it.id == lastCommittedSpeakerId }
+                ?: speakers.lastOrNull { !it.isSelf }
+            if (fallbackSpeaker != null) {
+                candidateId = fallbackSpeaker.id
+                candidateName = fallbackSpeaker.name
+                candidateIsSelf = fallbackSpeaker.isSelf
+            } else {
+                candidateId = "speaker-1"
+                candidateName = "Speaker 1"
+                candidateIsSelf = false
+            }
+            createdNew = false
+            confidence = bestScore.coerceIn(0.45f, 0.72f)
+            updatedCentroid = null
+            shortGated = true
         } else {
-            val nextNum = speakers.count { !it.isSelf } + 1
+            // Clean >= 1.0s speech from a genuinely new voice -> spawn Speaker N with 192-dim centroid
+            val nextNum = nextInterlocutorNumber(speakers)
             candidateId = "speaker-$nextNum"
+            candidateName = "Speaker $nextNum"
             candidateIsSelf = false
             createdNew = true
-            confidence = 0.70f
+            confidence = 0.78f
+            updatedCentroid = normalized.takeIf { it.isNotEmpty() }
+            shortGated = false
         }
 
         val previousId = lastCommittedSpeakerId
@@ -268,10 +279,13 @@ class SpeakerClusteringEngine(
             val prevSpeaker = speakers.firstOrNull { it.id == previousId }
             return ClassificationResult(
                 speakerId = previousId,
+                speakerName = prevSpeaker?.name ?: previousId,
                 confidence = confidence,
                 isSelf = prevSpeaker?.isSelf ?: (previousId == SELF_SPEAKER_ID),
                 heldByHysteresis = true,
                 createdNewSpeaker = false,
+                updatedCentroid = null,
+                shortUtteranceGated = shortGated,
             )
         }
 
@@ -279,11 +293,23 @@ class SpeakerClusteringEngine(
         lastSwitchTimestampMs = timestampMs
         return ClassificationResult(
             speakerId = candidateId,
+            speakerName = candidateName,
             confidence = confidence,
             isSelf = candidateIsSelf,
             heldByHysteresis = false,
             createdNewSpeaker = createdNew,
+            updatedCentroid = updatedCentroid,
+            shortUtteranceGated = shortGated,
         )
+    }
+
+    private fun nextInterlocutorNumber(speakers: List<SpeakerProfile>): Int {
+        val existingIds = speakers.map { it.id.lowercase() }.toSet()
+        var n = 1
+        while ("speaker-$n" in existingIds) {
+            n++
+        }
+        return n
     }
 
     fun resetHysteresis() {

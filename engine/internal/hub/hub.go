@@ -30,7 +30,7 @@ func New(registry *diarize.Registry, initialProvider string) *Hub {
 		registry = diarize.NewRegistry(diarize.DefaultOptions())
 	}
 	if initialProvider == "" {
-		initialProvider = "demo"
+		initialProvider = "local"
 	}
 	return &Hub{
 		registry:     registry,
@@ -252,6 +252,38 @@ func (h *Hub) ClearTranscript() {
 	h.uttIndex = make(map[string]int)
 	h.sessionStart = time.Now().UnixMilli()
 	h.mu.Unlock()
+}
+
+// LoadSegments hydrates persisted transcript segments (from SQLite) into the Hub on startup.
+func (h *Hub) LoadSegments(segs []CaptionSegment) {
+	if len(segs) == 0 {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(segs) > h.maxSegments {
+		segs = segs[len(segs)-h.maxSegments:]
+	}
+	h.segments = make([]CaptionSegment, 0, len(segs))
+	h.uttIndex = make(map[string]int, len(segs))
+	for _, s := range segs {
+		if s.UtteranceID == "" {
+			continue
+		}
+		h.uttIndex[s.UtteranceID] = len(h.segments)
+		h.segments = append(h.segments, s)
+	}
+}
+
+// GetSegmentByUtterance returns the stored caption segment for a given utterance_id.
+func (h *Hub) GetSegmentByUtterance(utteranceID string) (CaptionSegment, bool) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	idx, ok := h.uttIndex[utteranceID]
+	if !ok || idx < 0 || idx >= len(h.segments) {
+		return CaptionSegment{}, false
+	}
+	return h.segments[idx], true
 }
 
 func (h *Hub) broadcast(ev Event) {

@@ -16,15 +16,15 @@ object HoloVoiceOsHooks {
     const val ACTION_OPEN_GALGAME = "dev.holovoice.xr.ACTION_OPEN_GALGAME"
     const val ACTION_OPEN_TRANSCRIPT = "dev.holovoice.xr.ACTION_OPEN_TRANSCRIPT"
     const val ACTION_ENROLL_VOICE = "dev.holovoice.xr.ACTION_ENROLL_VOICE"
-    const val ACTION_START_DEMO = "dev.holovoice.xr.ACTION_START_DEMO"
+    const val ACTION_OPEN_COMPANION = "dev.holovoice.xr.ACTION_OPEN_COMPANION"
 
     sealed interface Command {
         data object OpenSpatialMr : Command
         data object OpenGalgame : Command
         data object OpenTranscript : Command
         data object EnrollVoice : Command
-        data object StartDemo : Command
-        data class ConnectDaemon(val daemonUrl: String) : Command
+        data object OpenCompanion : Command
+        data class ConnectDaemon(val daemonUrl: String, val token: String? = null) : Command
     }
 
     fun resolveIntent(intent: Intent?): Command? {
@@ -36,10 +36,11 @@ object HoloVoiceOsHooks {
                 "galgame", "vn" -> Command.OpenGalgame
                 "transcript", "feishu" -> Command.OpenTranscript
                 "enroll", "voiceprint" -> Command.EnrollVoice
-                "demo" -> Command.StartDemo
+                "companion", "phone" -> Command.OpenCompanion
                 "connect" -> {
                     val url = uri.getQueryParameter("url").orEmpty().trim()
-                    if (url.isNotEmpty()) Command.ConnectDaemon(url) else Command.OpenSpatialMr
+                    val token = uri.getQueryParameter("token")?.trim()?.takeIf { it.isNotEmpty() }
+                    if (url.isNotEmpty()) Command.ConnectDaemon(url, token) else Command.OpenSpatialMr
                 }
                 else -> Command.OpenSpatialMr
             }
@@ -49,7 +50,7 @@ object HoloVoiceOsHooks {
             ACTION_OPEN_GALGAME -> Command.OpenGalgame
             ACTION_OPEN_TRANSCRIPT -> Command.OpenTranscript
             ACTION_ENROLL_VOICE -> Command.EnrollVoice
-            ACTION_START_DEMO -> Command.StartDemo
+            ACTION_OPEN_COMPANION -> Command.OpenCompanion
             else -> null
         }
     }

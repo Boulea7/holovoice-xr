@@ -1,0 +1,3 @@
+# Large binary AAR (~38 MB) is downloaded locally via scripts/push-offline-models.sh --with-aar
+# and kept out of git history.
+*.aar

@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [main]
 
+concurrency:
+  group: holovoice-xr-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   engine:
     name: Go Daemon & Python Local ASR
@@ -24,14 +28,15 @@ jobs:
         run: |
           go vet ./...
           go test -race -count=1 -v ./...
-      - name: Cross-compile holovoice-daemon
+      - name: Cross-compile pure-Go holovoice-daemon (CGO_ENABLED=0)
         working-directory: engine
         run: |
           mkdir -p /tmp/holovoice-ci
-          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o /tmp/holovoice-ci/holovoice-daemon-darwin-arm64 ./cmd/holovoice-daemon
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o /tmp/holovoice-ci/holovoice-daemon-linux-arm64 ./cmd/holovoice-daemon
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o /tmp/holovoice-ci/holovoice-daemon-linux-amd64 ./cmd/holovoice-daemon
-      - name: Python local_asr compile and unit tests
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /tmp/holovoice-ci/holovoice-daemon-darwin-arm64 ./cmd/holovoice-daemon
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /tmp/holovoice-ci/holovoice-daemon-linux-arm64 ./cmd/holovoice-daemon
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /tmp/holovoice-ci/holovoice-daemon-linux-amd64 ./cmd/holovoice-daemon
+          /tmp/holovoice-ci/holovoice-daemon-linux-amd64 --version
+      - name: Python local_asr syntax check and unit tests
         working-directory: engine/local_asr
         run: |
           python3 -B -m py_compile diarizer.py worker.py tests/test_worker.py
@@ -56,7 +61,7 @@ jobs:
           npm run build
 
   android:
-    name: PICO OS 6 Spatial Compose APK
+    name: PICO OS 6 Spatial Compose APK (ARM64 + 16KB ELF)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -68,24 +73,78 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-root-directory: android
+      - name: Cache sherpa-onnx v2.0.3 static AAR
+        id: cache-aar
+        uses: actions/cache@v4
+        with:
+          path: android/app/libs/sherpa-onnx-static-link-onnxruntime-2.0.3.aar
+          key: sherpa-onnx-static-aar-v2.0.3
+      - name: Fetch sherpa-onnx v2.0.3 static AAR (gitignored binary)
+        if: steps.cache-aar.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p android/app/libs
+          curl -fL --retry 3 --retry-delay 2 \
+            -o android/app/libs/sherpa-onnx-static-link-onnxruntime-2.0.3.aar \
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-static-link-onnxruntime-2.0.3.aar
+          ls -lh android/app/libs/sherpa-onnx-static-link-onnxruntime-2.0.3.aar
       - name: Run unit tests, lintDebug, and assemble APKs
         working-directory: android
         run: |
           chmod +x ./gradlew
-          ./gradlew testDebugUnitTest lintDebug assembleDebug assembleRelease --no-daemon
-      - name: Verify 16KB ELF alignment & PXRC-R1001 3D icon opacity
+          ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease --no-daemon
+      - name: Verify 16KB ELF alignment, arm64-v8a ABI & PXRC-R1001 3D icons
         run: |
           ZIPALIGN="$(find "$ANDROID_HOME/build-tools" -name zipalign | sort -V | tail -n 1)"
           "$ZIPALIGN" -c -P 16 4 android/app/build/outputs/apk/debug/app-debug.apk
           "$ZIPALIGN" -c -P 16 4 android/app/build/outputs/apk/release/app-release-unsigned.apk
           python3 - <<'PY'
-          import struct, zlib
-          for path in [
+          import os, struct, zipfile, zlib
+
+          # 1. Verify APK ships arm64-v8a only and every ELF .so has PT_LOAD p_align >= 0x4000 (16 KB)
+          for apk_path in [
+              "android/app/build/outputs/apk/debug/app-debug.apk",
+              "android/app/build/outputs/apk/release/app-release-unsigned.apk",
+          ]:
+              with zipfile.ZipFile(apk_path, "r") as zf:
+                  so_entries = [n for n in zf.namelist() if n.startswith("lib/") and n.endswith(".so")]
+                  assert so_entries, f"No native .so libraries found in {apk_path}"
+                  for entry in so_entries:
+                      assert entry.startswith("lib/arm64-v8a/"), f"Unexpected non-arm64 ABI in {apk_path}: {entry}"
+                      info = zf.getinfo(entry)
+                      assert info.compress_type == zipfile.ZIP_STORED, f"{entry} must be uncompressed (useLegacyPackaging=false)"
+                      data = zf.read(entry)
+                      assert data[:4] == b"\x7fELF" and data[4] == 2, f"{entry} is not 64-bit ELF"
+                      e_phoff = struct.unpack_from("<Q", data, 32)[0]
+                      e_phentsize, e_phnum = struct.unpack_from("<HH", data, 54)
+                      pt_loads = []
+                      for idx in range(e_phnum):
+                          off = e_phoff + idx * e_phentsize
+                          p_type = struct.unpack_from("<I", data, off)[0]
+                          if p_type == 1:  # PT_LOAD
+                              p_align = struct.unpack_from("<Q", data, off + 48)[0]
+                              pt_loads.append(p_align)
+                              assert p_align >= 0x4000, f"{entry} PT_LOAD align {hex(p_align)} < 0x4000"
+                      assert pt_loads, f"{entry} has no PT_LOAD segments"
+              print(f"16KB ELF PT_LOAD + arm64-v8a OK ({len(so_entries)} libs): {apk_path}")
+
+          # 2. Verify PXRC-Package-R1001 3-layer 1024x1024 spatial icons & SDF maps + opaque inscribed circle
+          required_1024 = [
+              "android/app/src/main/res/drawable/icon_3d_layer_0.png",
+              "android/app/src/main/res/drawable/icon_3d_layer_1.png",
+              "android/app/src/main/res/drawable/icon_3d_layer_2.png",
+              "android/app/src/main/res/drawable/icon_3d_sdf_0.png",
+              "android/app/src/main/res/drawable/icon_3d_sdf_1.png",
+              "android/app/src/main/res/drawable/icon_3d_sdf_2.png",
+              "android/app/src/main/res/mipmap-xxxhdpi/ic_spatial_launcher.png",
+          ]
+          opaque_circle_paths = {
               "android/app/src/main/res/drawable/icon_3d_layer_0.png",
               "android/app/src/main/res/mipmap-xxxhdpi/ic_spatial_launcher.png",
-          ]:
+          }
+          for path in required_1024:
+              assert os.path.isfile(path), f"Missing PXRC-R1001 asset: {path}"
               data = open(path, "rb").read()
-              assert data[:8] == b"\x89PNG\r\n\x1a\n"
+              assert data[:8] == b"\x89PNG\r\n\x1a\n", f"Invalid PNG signature: {path}"
               pos, ihdr, idat = 8, None, bytearray()
               while pos < len(data):
                   length = struct.unpack(">I", data[pos:pos+4])[0]
@@ -97,10 +156,15 @@ jobs:
                   elif ctype == b"IDAT":
                       idat.extend(chunk)
               w, h, bit_depth, color_type, _, _, _ = ihdr
-              assert (w, h, bit_depth, color_type) == (1024, 1024, 8, 6), (path, ihdr)
+              assert (w, h, bit_depth) == (1024, 1024, 8), (path, ihdr)
+              if path not in opaque_circle_paths:
+                  continue
+              if color_type == 2:  # RGB (no alpha channel => fully opaque)
+                  print(f"PXRC-R1001 opaque RGB OK: {path}")
+                  continue
+              assert color_type == 6, (path, ihdr)
               raw = zlib.decompress(bytes(idat))
               stride = 1 + w * 4
-              # Verify alpha=255 inside inscribed circle (center 512,512 radius 500)
               cx, cy, r2 = 511.5, 511.5, 500.0 ** 2
               prev = bytearray(w * 4)
               for y in range(h):
@@ -133,9 +197,62 @@ jobs:
           PY
 
   audit:
-    name: Zero-Leak Security Audit
+    name: Zero-Leak, Binary Hygiene & Docs Audit
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Run zero-leak audit
         run: make audit
+      - name: Verify shell script syntax & zero committed model binaries
+        run: |
+          bash -n scripts/push-offline-models.sh
+          BAD_BINS="$(git ls-files '*.onnx' '*.gguf' '*.aar' '*.tar.bz2' || true)"
+          if [[ -n "$BAD_BINS" ]]; then
+            echo "[FAIL] Large model or AAR binaries must never be committed to git:" >&2
+            echo "$BAD_BINS" >&2
+            exit 1
+          fi
+      - name: Verify docs/skills hygiene and local Markdown links
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+
+          doc_files = ["README.md"]
+          for root_dir in ["docs", "skills"]:
+              if os.path.isdir(root_dir):
+                  for base, _, files in os.walk(root_dir):
+                      for fn in sorted(files):
+                          if fn.endswith(".md"):
+                              doc_files.append(os.path.join(base, fn))
+
+          banned = [
+              ("demo CLI flag", re.compile(r"--provider\s+demo\b")),
+              ("legacy demo personas", re.compile(r"\b(Alice|Kenji|Mina)\b")),
+              ("personal home path", re.compile(r"(?:/Users/|/home/)(?!<user>|you|username)[A-Za-z0-9._-]+/")),
+          ]
+          link_re = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
+          errors = []
+
+          for path in doc_files:
+              text = open(path, encoding="utf-8").read()
+              for label, pat in banned:
+                  for m in pat.finditer(text):
+                      line = text.count("\n", 0, m.start()) + 1
+                      errors.append(f"{path}:{line}: forbidden {label}: {m.group(0)!r}")
+              for m in link_re.finditer(text):
+                  target = m.group(1).strip()
+                  if target.startswith(("http://", "https://", "mailto:", "#")):
+                      continue
+                  rel = target.split("#", 1)[0]
+                  if not rel:
+                      continue
+                  resolved = os.path.normpath(os.path.join(os.path.dirname(path) or ".", rel))
+                  if not os.path.exists(resolved):
+                      line = text.count("\n", 0, m.start()) + 1
+                      errors.append(f"{path}:{line}: broken local link -> {target}")
+
+          if errors:
+              print("\n".join(errors), file=sys.stderr)
+              sys.exit(1)
+          print(f"Docs hygiene & local links OK across {len(doc_files)} markdown files.")
+          PY

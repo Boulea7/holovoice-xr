@@ -45,11 +45,11 @@
   --sp-warn: #fbbf24;
   --sp-danger: #f87171;
 
-  /* Speaker canonical palette */
+  /* Speaker dynamic palette */
   --sp-spk-me: #38bdf8;
-  --sp-spk-alice: #a78bfa;
-  --sp-spk-kenji: #34d399;
-  --sp-spk-mina: #f472b6;
+  --sp-spk-1: #a78bfa;
+  --sp-spk-2: #34d399;
+  --sp-spk-3: #f472b6;
 
   /* Typography */
   --sp-font-sans:

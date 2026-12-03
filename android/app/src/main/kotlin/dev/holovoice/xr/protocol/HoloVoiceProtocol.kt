@@ -1,34 +1,47 @@
 package dev.holovoice.xr.protocol
 
 import dev.holovoice.xr.model.CaptionSegment
+import dev.holovoice.xr.model.ComputeTier
 import dev.holovoice.xr.model.ProviderKind
 import dev.holovoice.xr.model.ProviderReadiness
 import dev.holovoice.xr.model.SpatialAnchor3D
 import dev.holovoice.xr.model.SpeakerProfile
 import dev.holovoice.xr.model.SpeakerRole
+import dev.holovoice.xr.model.TranslationBackend
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.floatOrNull
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
 /**
- * Tolerant JSON codec aligned with the locked `holovoice-xr` v1 wire contract (#35 / #40).
- * Accepts both flat envelopes and `payload`-wrapped envelopes, plus snake_case & camelCase aliases.
+ * Tolerant JSON codec aligned 1:1 with the v2 `holovoice-daemon` (:9488) wire contract.
+ * Accepts both flat and `payload`-wrapped envelopes, snake_case & camelCase aliases,
+ * unified 192-dim CAM++ enrollment, Bearer pairing, Phone Companion streams, and translator config.
  */
 object HoloVoiceProtocol {
     private val json = Json {
         ignoreUnknownKeys = true
         isLenient = true
     }
+
+    data class LocalWorkerHealth(
+        val url: String = "",
+        val connected: Boolean = false,
+        val backend: String = "",
+        val neuralSpeakerEmbedder: Boolean = false,
+        val embeddingDim: Int = 192,
+        val setupGuide: String? = null,
+    )
 
     data class DaemonHealth(
         val ok: Boolean,
@@ -37,9 +50,15 @@ object HoloVoiceProtocol {
         val running: Boolean,
         val sampleRateHz: Int,
         val wsPath: String,
+        val companionWsPath: String,
         val ssePath: String,
         val speakersCount: Int,
         val readiness: ProviderReadiness,
+        val localWorker: LocalWorkerHealth = LocalWorkerHealth(),
+        val authMode: String = "lan",
+        val lanBearerRequired: Boolean = true,
+        val loopbackTrusted: Boolean = true,
+        val mdnsEnabled: Boolean = false,
     )
 
     sealed interface ServerEvent {
@@ -65,6 +84,11 @@ object HoloVoiceProtocol {
             val provider: ProviderKind,
             val status: String,
             val message: String?,
+        ) : ServerEvent
+
+        data class ErrorEvent(
+            val tsMs: Long,
+            val message: String,
         ) : ServerEvent
 
         data class Pong(val tsMs: Long) : ServerEvent
@@ -106,6 +130,8 @@ object HoloVoiceProtocol {
                 ServerEvent.ProviderStatus(tsMs, provider, status, message)
             }
 
+            "error" -> ServerEvent.ErrorEvent(tsMs, body.str("message", "error") ?: "Daemon error")
+
             "pong" -> ServerEvent.Pong(tsMs)
 
             else -> ServerEvent.Unknown(type)
@@ -115,23 +141,53 @@ object HoloVoiceProtocol {
     fun parseHealth(rawJson: String): DaemonHealth? {
         val root = runCatching { json.parseToJsonElement(rawJson).jsonObject }.getOrNull() ?: return null
         val readyObj = (root["providers_ready"] ?: root["providers_available"] ?: root["providersReady"]) as? JsonObject
+        val workerObj = root["local_worker"] as? JsonObject
+        val transObj = root["translator"] as? JsonObject
+        val authObj = root["auth"] as? JsonObject
+        val mdnsObj = root["mdns"] as? JsonObject
+
+        val localWorker = LocalWorkerHealth(
+            url = workerObj?.str("url").orEmpty(),
+            connected = workerObj?.bool("connected") ?: false,
+            backend = workerObj?.str("backend").orEmpty(),
+            neuralSpeakerEmbedder = workerObj?.bool("neural_speaker_embedder") ?: false,
+            embeddingDim = (workerObj?.lng("embedding_dim") ?: 192L).toInt(),
+            setupGuide = workerObj?.str("setup_guide"),
+        )
+
         val readiness = ProviderReadiness(
-            demo = readyObj?.bool("demo") ?: true,
+            onDevice = false,
+            local = readyObj?.bool("local") ?: localWorker.connected,
             openai = readyObj?.bool("openai") ?: false,
             doubao = readyObj?.bool("doubao") ?: false,
-            local = readyObj?.bool("local") ?: false,
+            deepgram = readyObj?.bool("deepgram") ?: false,
+            translatorReady = transObj?.bool("ready") ?: false,
+            translatorProvider = transObj?.str("provider") ?: "none",
+            localSetupGuide = localWorker.setupGuide,
         )
+
         return DaemonHealth(
             ok = root.bool("ok") ?: true,
-            version = root.str("version") ?: "0.1.0",
-            provider = ProviderKind.fromWire(root.str("provider")),
+            version = root.str("version") ?: "0.2.0",
+            provider = ProviderKind.fromWire(root.str("provider") ?: "local"),
             running = root.bool("running") ?: true,
             sampleRateHz = (root.lng("sample_rate_hz", "sampleRateHz") ?: 16000L).toInt(),
             wsPath = root.str("ws_path", "wsPath") ?: "/ws/captions",
+            companionWsPath = root.str("companion_ws_path", "companionWsPath") ?: "/ws/companion",
             ssePath = root.str("sse_path", "ssePath") ?: "/api/v1/events",
             speakersCount = (root.lng("speakers_count", "speakersCount") ?: 0L).toInt(),
             readiness = readiness,
+            localWorker = localWorker,
+            authMode = authObj?.str("mode") ?: "lan",
+            lanBearerRequired = authObj?.bool("lan_bearer_required") ?: true,
+            loopbackTrusted = authObj?.bool("loopback_trusted") ?: true,
+            mdnsEnabled = mdnsObj?.bool("enabled") ?: false,
         )
+    }
+
+    fun parsePairingClaimResponse(rawJson: String): String? {
+        val root = runCatching { json.parseToJsonElement(rawJson).jsonObject }.getOrNull() ?: return null
+        return root.str("bearer_token", "bearerToken", "token")
     }
 
     fun parseSpeakersResponse(rawJson: String): List<SpeakerProfile> {
@@ -153,6 +209,9 @@ object HoloVoiceProtocol {
         val colorHex = obj.str("color_hex", "colorHex") ?: if (role == SpeakerRole.SELF) "#38BDF8" else "#A78BFA"
         val anchorObj = obj["anchor"] as? JsonObject
         val anchor = parseAnchor(anchorObj) ?: SpatialAnchor3D()
+        val embedding = (obj["embedding"] as? JsonArray)
+            ?.mapNotNull { (it as? JsonPrimitive)?.floatOrNull }
+            .orEmpty()
         return SpeakerProfile(
             id = id,
             name = name,
@@ -163,6 +222,7 @@ object HoloVoiceProtocol {
             anchor = anchor,
             active = obj.bool("active") ?: false,
             lastSpokeMs = obj.lng("last_spoke_ms", "lastSpokeMs") ?: 0L,
+            voiceprintVector = embedding,
         )
     }
 
@@ -171,11 +231,16 @@ object HoloVoiceProtocol {
         val text = obj.str("text") ?: return null
         val utteranceId = obj.str("utterance_id", "utteranceId", "id") ?: "utt-${text.hashCode()}"
         val id = obj.str("id") ?: utteranceId
-        val speakerId = obj.str("speaker_id", "speakerId") ?: "alice"
-        val speakerName = obj.str("speaker_name", "speakerName") ?: speakerId.replaceFirstChar { it.uppercase() }
-        val isSelf = obj.bool("is_self", "isSelf") ?: (speakerId.equals("me", ignoreCase = true))
+        val speakerId = obj.str("speaker_id", "speakerId") ?: "speaker-1"
+        val speakerName = obj.str("speaker_name", "speakerName")
+            ?: if (speakerId.equals("me", ignoreCase = true)) "Me" else speakerId
+        val isSelf = obj.bool("is_self", "isSelf") ?: speakerId.equals("me", ignoreCase = true)
         val isFinal = forceFinalOverride ?: obj.bool("is_final", "isFinal", "definite") ?: false
         val anchor = parseAnchor(obj["anchor"] as? JsonObject)
+        val sourceRole = obj.str("source_role", "sourceRole")
+        val computeTier = ComputeTier.fromWire(obj.str("compute_tier", "computeTier"))
+            ?: if (sourceRole == "interlocutor_mic") ComputeTier.PHONE_COMPANION else ComputeTier.MAC_LAN
+
         return CaptionSegment(
             id = id,
             utteranceId = utteranceId,
@@ -184,7 +249,7 @@ object HoloVoiceProtocol {
             isSelf = isSelf,
             text = text,
             translation = obj.str("translation"),
-            lang = obj.str("lang", "language") ?: "en",
+            lang = obj.str("lang", "language") ?: "zh",
             targetLang = obj.str("target_lang", "targetLang"),
             isFinal = isFinal,
             confidence = obj.flt("confidence") ?: 0.92f,
@@ -192,6 +257,8 @@ object HoloVoiceProtocol {
             startMs = obj.lng("start_ms", "startMs") ?: 0L,
             endMs = obj.lng("end_ms", "endMs") ?: 0L,
             anchor = anchor,
+            computeTier = computeTier,
+            sourceRole = sourceRole,
         )
     }
 
@@ -205,14 +272,39 @@ object HoloVoiceProtocol {
             x = obj.flt("x") ?: 0f,
             y = obj.flt("y") ?: -0.35f,
             z = obj.flt("z") ?: -1.65f,
+            worldAnchorUuid = obj.str("world_anchor_uuid", "worldAnchorUuid"),
+            anchorSource = obj.str("anchor_source", "anchorSource") ?: "daemon",
+            faceTrackId = obj.str("face_track_id", "faceTrackId"),
         )
     }
 
     // ---- Client Frame Encoders ----
 
-    fun encodeAudioChunk(pcmBase64: String, sampleRateHz: Int = 16000): String = buildJsonObject {
+    fun encodeAudioChunk(
+        pcmBase64: String,
+        sampleRateHz: Int = 16000,
+        channelHint: String? = null,
+        sourceRole: String? = null,
+        speakerId: String? = null,
+        speakerName: String? = null,
+    ): String = buildJsonObject {
         put("type", "audio.chunk")
         put("pcm_b64", pcmBase64)
+        put("sample_rate_hz", sampleRateHz)
+        if (!channelHint.isNullOrBlank()) put("channel_hint", channelHint)
+        if (!sourceRole.isNullOrBlank()) put("source_role", sourceRole)
+        if (!speakerId.isNullOrBlank()) put("speaker_id", speakerId)
+        if (!speakerName.isNullOrBlank()) put("speaker_name", speakerName)
+    }.toString()
+
+    fun encodeSessionHello(
+        sourceRole: String = "wearer_mic",
+        channels: Int = 1,
+        sampleRateHz: Int = 16000,
+    ): String = buildJsonObject {
+        put("type", "session.hello")
+        put("source_role", sourceRole)
+        put("channels", channels)
         put("sample_rate_hz", sampleRateHz)
     }.toString()
 
@@ -237,6 +329,8 @@ object HoloVoiceProtocol {
         put("x", anchor.x)
         put("y", anchor.y)
         put("z", anchor.z)
+        anchor.worldAnchorUuid?.let { put("world_anchor_uuid", it) }
+        put("anchor_source", anchor.anchorSource)
     }.toString()
 
     fun encodeSpeakerRename(speakerId: String, newName: String): String = buildJsonObject {
@@ -245,11 +339,18 @@ object HoloVoiceProtocol {
         put("name", newName)
     }.toString()
 
+    fun encodeSpeakerMerge(sourceId: String, targetId: String): String = buildJsonObject {
+        put("type", "speaker.merge")
+        put("source_id", sourceId)
+        put("target_id", targetId)
+    }.toString()
+
     fun encodeEnrollRequest(
         speakerId: String,
         name: String,
         durationMs: Long,
         pcmBase64: String? = null,
+        embedding: List<Float> = emptyList(),
         sampleRateHz: Int = 16000,
     ): String = buildJsonObject {
         put("speaker_id", speakerId)
@@ -260,16 +361,40 @@ object HoloVoiceProtocol {
         if (!pcmBase64.isNullOrEmpty()) {
             put("pcm_b64", pcmBase64)
         }
+        if (embedding.isNotEmpty()) {
+            put("embedding", buildJsonArray { embedding.forEach { add(it) } })
+        }
     }.toString()
 
     fun encodeConfigPatch(
         provider: ProviderKind,
         targetLang: String,
         bilingual: Boolean,
+        translationBackend: TranslationBackend? = null,
+        translationEndpoint: String? = null,
+        translationModel: String? = null,
     ): String = buildJsonObject {
         put("provider", provider.wireId)
         put("target_lang", targetLang)
         put("bilingual", bilingual)
+        if (translationBackend != null) {
+            val daemonTranslator = when (translationBackend) {
+                TranslationBackend.LOCAL_LLM -> "local"
+                TranslationBackend.CUSTOM -> "local"
+                else -> translationBackend.wireId
+            }
+            put("translator", daemonTranslator)
+        }
+        if (!translationEndpoint.isNullOrBlank()) {
+            put("translate_url", translationEndpoint.trim())
+        }
+        if (!translationModel.isNullOrBlank()) {
+            put("translate_model", translationModel.trim())
+        }
+    }.toString()
+
+    fun encodePairClaimRequest(code: String): String = buildJsonObject {
+        put("code", code.trim())
     }.toString()
 
     fun encodePing(): String = """{"type":"ping"}"""

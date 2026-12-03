@@ -7,6 +7,8 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import androidx.core.content.ContextCompat
+import dev.holovoice.xr.model.AudioSourceMode
+import dev.holovoice.xr.model.RuntimeStrings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -14,28 +16,37 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlin.math.PI
-import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Streams 16kHz PCM16 LE audio from Android `AudioRecord` (mono or optional dual-TX USB stereo L/R)
- * with automatic graceful fallback to an offline loopback synthesizer when mic permission is absent
- * or running in PICO Emulator / Demo Simulator mode.
+ * Real-microphone 16 kHz PCM16 LE streamer backed strictly by Android `AudioRecord`.
  *
- * Strictly uses `VOICE_COMMUNICATION` / `MIC` capture — never hijacks `STREAM_MUSIC`.
+ * Uses selectable `UNPROCESSED` / `CAMCORDER` / `MIC` capture so PICO headset far-field
+ * beamforming (`VOICE_COMMUNICATION`) does NOT cancel interlocutors talking in front of the wearer.
+ * Contains ZERO synthetic sine-wave / fake loopback fallbacks.
  */
 class PcmAudioStreamer(
-    private val sampleRateHz: Int = 16000,
-    private val chunkDurationMs: Int = 100,
+    private val sampleRateHz: Int = DEFAULT_SAMPLE_RATE_HZ,
+    private val chunkDurationMs: Int = DEFAULT_CHUNK_DURATION_MS,
 ) {
+    enum class CaptureError {
+        PERMISSION_REQUIRED,
+        CONTEXT_MISSING,
+        AUDIO_RECORD_UNAVAILABLE,
+        READ_FAILURE,
+    }
+
     data class AudioChunk(
         val pcm16Bytes: ByteArray,
         val samples: ShortArray,
+        val floatSamples: FloatArray,
         val rms: Float,
         val leftRms: Float = rms,
         val rightRms: Float = rms,
-        val isLoopback: Boolean,
+        val channels: Int = 1,
+        val sampleRateHz: Int = DEFAULT_SAMPLE_RATE_HZ,
+        val timestampMs: Long = System.currentTimeMillis(),
+        val activeAudioSource: AudioSourceMode = AudioSourceMode.UNPROCESSED,
     )
 
     private var streamJob: Job? = null
@@ -47,21 +58,28 @@ class PcmAudioStreamer(
     fun start(
         scope: CoroutineScope,
         context: Context?,
-        preferLoopback: Boolean,
+        sourceMode: AudioSourceMode = AudioSourceMode.UNPROCESSED,
         stereoSplit: Boolean = false,
         onChunk: (AudioChunk) -> Unit,
+        onError: (CaptureError, String) -> Unit = { _, _ -> },
     ) {
         stop()
-        val canUseHardware = !preferLoopback && context != null && hasRecordPermission(context)
+        if (context == null) {
+            onError(CaptureError.CONTEXT_MISSING, RuntimeStrings.micContextUnavailable())
+            return
+        }
+        if (!hasRecordPermission(context)) {
+            onError(CaptureError.PERMISSION_REQUIRED, RuntimeStrings.micPermissionRequired())
+            return
+        }
+
         streamJob = scope.launch(Dispatchers.IO) {
-            if (canUseHardware) {
-                val hardwareStarted = runHardwareCapture(stereoSplit, onChunk)
-                if (!hardwareStarted && currentCoroutineContext().isActive) {
-                    runLoopbackCapture(onChunk)
-                }
-            } else {
-                runLoopbackCapture(onChunk)
-            }
+            runHardwareCapture(
+                preferredMode = sourceMode,
+                stereoSplit = stereoSplit,
+                onChunk = onChunk,
+                onError = onError,
+            )
         }
     }
 
@@ -71,9 +89,11 @@ class PcmAudioStreamer(
     }
 
     private suspend fun runHardwareCapture(
+        preferredMode: AudioSourceMode,
         stereoSplit: Boolean,
         onChunk: (AudioChunk) -> Unit,
-    ): Boolean {
+        onError: (CaptureError, String) -> Unit,
+    ) {
         val channelMask = if (stereoSplit) AudioFormat.CHANNEL_IN_STEREO else AudioFormat.CHANNEL_IN_MONO
         val channels = if (stereoSplit) 2 else 1
         val samplesPerChunk = (sampleRateHz * chunkDurationMs / 1000) * channels
@@ -82,104 +102,125 @@ class PcmAudioStreamer(
             channelMask,
             AudioFormat.ENCODING_PCM_16BIT,
         )
-        if (minBufBytes <= 0) return false
-
-        val bufferBytes = maxOf(minBufBytes * 2, samplesPerChunk * 2)
-        val recorder = try {
-            AudioRecord(
-                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-                sampleRateHz,
-                channelMask,
-                AudioFormat.ENCODING_PCM_16BIT,
-                bufferBytes,
+        if (minBufBytes <= 0) {
+            onError(
+                CaptureError.AUDIO_RECORD_UNAVAILABLE,
+                RuntimeStrings.micConfigRejected(channels, minBufBytes),
             )
-        } catch (_: SecurityException) {
-            return false
-        } catch (_: IllegalArgumentException) {
-            return false
+            return
         }
 
-        if (recorder.state != AudioRecord.STATE_INITIALIZED) {
-            recorder.release()
-            return false
+        val bufferBytes = maxOf(minBufBytes * 2, samplesPerChunk * 2 * 2)
+        val openResult = openAudioRecordWithFallback(
+            preferredMode = preferredMode,
+            channelMask = channelMask,
+            bufferBytes = bufferBytes,
+        )
+        if (openResult == null) {
+            onError(
+                CaptureError.AUDIO_RECORD_UNAVAILABLE,
+                RuntimeStrings.micInitFailed(preferredMode.wireId),
+            )
+            return
         }
 
+        val (recorder, resolvedMode) = openResult
         val shortBuf = ShortArray(samplesPerChunk)
         try {
             recorder.startRecording()
+            if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                onError(CaptureError.AUDIO_RECORD_UNAVAILABLE, RuntimeStrings.micStartFailed())
+                return
+            }
+
             while (currentCoroutineContext().isActive) {
                 val read = recorder.read(shortBuf, 0, shortBuf.size)
-                if (read > 0) {
-                    val slice = shortBuf.copyOf(read)
-                    val (monoRms, leftRms, rightRms) = computeRms(slice, stereoSplit)
-                    onChunk(
-                        AudioChunk(
-                            pcm16Bytes = shortsToLittleEndianBytes(slice),
-                            samples = slice,
-                            rms = monoRms,
-                            leftRms = leftRms,
-                            rightRms = rightRms,
-                            isLoopback = false,
-                        ),
-                    )
-                } else {
-                    delay(20L)
+                when {
+                    read > 0 -> {
+                        val slice = shortBuf.copyOf(read)
+                        val (monoRms, leftRms, rightRms) = computeRms(slice, stereoSplit)
+                        val monoForAsr = if (stereoSplit) downmixStereoToMono(slice) else slice
+                        onChunk(
+                            AudioChunk(
+                                pcm16Bytes = shortsToLittleEndianBytes(slice),
+                                samples = slice,
+                                floatSamples = shortsToFloatSamples(monoForAsr),
+                                rms = monoRms,
+                                leftRms = leftRms,
+                                rightRms = rightRms,
+                                channels = channels,
+                                sampleRateHz = sampleRateHz,
+                                timestampMs = System.currentTimeMillis(),
+                                activeAudioSource = resolvedMode,
+                            ),
+                        )
+                    }
+                    read == AudioRecord.ERROR_INVALID_OPERATION ||
+                        read == AudioRecord.ERROR_BAD_VALUE ||
+                        read == AudioRecord.ERROR_DEAD_OBJECT -> {
+                        onError(CaptureError.READ_FAILURE, RuntimeStrings.micReadError(read))
+                        return
+                    }
+                    else -> delay(15L)
                 }
             }
-            return true
+        } catch (_: SecurityException) {
+            onError(CaptureError.PERMISSION_REQUIRED, RuntimeStrings.micPermissionRevoked())
         } catch (_: Throwable) {
-            return false
+            if (currentCoroutineContext().isActive) {
+                onError(CaptureError.READ_FAILURE, RuntimeStrings.micUnexpectedReadFailure())
+            }
         } finally {
             runCatching { recorder.stop() }
             runCatching { recorder.release() }
         }
     }
 
-    private suspend fun runLoopbackCapture(onChunk: (AudioChunk) -> Unit) {
-        val samplesPerChunk = sampleRateHz * chunkDurationMs / 1000
-        var phaseStep = 0L
-        while (currentCoroutineContext().isActive) {
-            val samples = synthesizeVocalFrame(samplesPerChunk, phaseStep, sampleRateHz)
-            phaseStep += samplesPerChunk
-            val (rms, _, _) = computeRms(samples, stereoSplit = false)
-            onChunk(
-                AudioChunk(
-                    pcm16Bytes = shortsToLittleEndianBytes(samples),
-                    samples = samples,
-                    rms = rms,
-                    leftRms = rms,
-                    rightRms = rms * 0.4f,
-                    isLoopback = true,
-                ),
-            )
-            delay(chunkDurationMs.toLong())
+    private fun openAudioRecordWithFallback(
+        preferredMode: AudioSourceMode,
+        channelMask: Int,
+        bufferBytes: Int,
+    ): Pair<AudioRecord, AudioSourceMode>? {
+        val cascade = sourceCascade(preferredMode)
+        for (mode in cascade) {
+            val androidSource = toAndroidAudioSource(mode)
+            val recorder = try {
+                AudioRecord(
+                    androidSource,
+                    sampleRateHz,
+                    channelMask,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    bufferBytes,
+                )
+            } catch (_: SecurityException) {
+                return null
+            } catch (_: IllegalArgumentException) {
+                null
+            }
+            if (recorder != null) {
+                if (recorder.state == AudioRecord.STATE_INITIALIZED) {
+                    return recorder to mode
+                }
+                runCatching { recorder.release() }
+            }
         }
+        return null
     }
 
     companion object {
-        /**
-         * Synthesizes a smooth multi-harmonic vocal envelope frame for offline voiceprint
-         * enrollment and loopback diagnostics without needing live microphone hardware.
-         */
-        fun synthesizeVocalFrame(
-            sampleCount: Int,
-            startSampleIndex: Long,
-            sampleRateHz: Int = 16000,
-        ): ShortArray {
-            val out = ShortArray(sampleCount)
-            for (i in 0 until sampleCount) {
-                val n = startSampleIndex + i
-                val t = n.toDouble() / sampleRateHz
-                val envelope = 0.45 + 0.35 * sin(2.0 * PI * 2.4 * t)
-                val f0 = 158.0 + 18.0 * sin(2.0 * PI * 0.9 * t)
-                val signal = (
-                    0.55 * sin(2.0 * PI * f0 * t) +
-                        0.28 * sin(2.0 * PI * f0 * 2.0 * t) +
-                        0.14 * sin(2.0 * PI * f0 * 3.0 * t)
-                    ) * envelope * 0.34
-                out[i] = (signal * Short.MAX_VALUE).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
-            }
-            return out
+        const val DEFAULT_SAMPLE_RATE_HZ = 16_000
+        const val DEFAULT_CHUNK_DURATION_MS = 64
+
+        fun sourceCascade(preferred: AudioSourceMode): List<AudioSourceMode> = when (preferred) {
+            AudioSourceMode.UNPROCESSED -> listOf(AudioSourceMode.UNPROCESSED, AudioSourceMode.CAMCORDER, AudioSourceMode.MIC)
+            AudioSourceMode.CAMCORDER -> listOf(AudioSourceMode.CAMCORDER, AudioSourceMode.MIC)
+            AudioSourceMode.MIC -> listOf(AudioSourceMode.MIC)
+        }
+
+        fun toAndroidAudioSource(mode: AudioSourceMode): Int = when (mode) {
+            AudioSourceMode.UNPROCESSED -> MediaRecorder.AudioSource.UNPROCESSED
+            AudioSourceMode.CAMCORDER -> MediaRecorder.AudioSource.CAMCORDER
+            AudioSourceMode.MIC -> MediaRecorder.AudioSource.MIC
         }
 
         fun shortsToLittleEndianBytes(samples: ShortArray): ByteArray {
@@ -190,6 +231,48 @@ class PcmAudioStreamer(
                 bytes[i * 2 + 1] = ((v ushr 8) and 0xFF).toByte()
             }
             return bytes
+        }
+
+        fun littleEndianBytesToShorts(bytes: ByteArray): ShortArray {
+            val count = bytes.size / 2
+            val out = ShortArray(count)
+            for (i in 0 until count) {
+                val lo = bytes[i * 2].toInt() and 0xFF
+                val hi = bytes[i * 2 + 1].toInt()
+                out[i] = ((hi shl 8) or lo).toShort()
+            }
+            return out
+        }
+
+        fun shortsToFloatSamples(samples: ShortArray): FloatArray {
+            val out = FloatArray(samples.size)
+            for (i in samples.indices) {
+                out[i] = (samples[i].toFloat() / 32768f).coerceIn(-1f, 1f)
+            }
+            return out
+        }
+
+        fun downmixStereoToMono(interleaved: ShortArray): ShortArray {
+            val frames = interleaved.size / 2
+            if (frames <= 0) return interleaved
+            val mono = ShortArray(frames)
+            for (i in 0 until frames) {
+                val l = interleaved[i * 2].toInt()
+                val r = interleaved[i * 2 + 1].toInt()
+                mono[i] = ((l + r) / 2).toShort()
+            }
+            return mono
+        }
+
+        fun splitStereoInterleaved(interleaved: ShortArray): Pair<ShortArray, ShortArray> {
+            val frames = interleaved.size / 2
+            val left = ShortArray(frames)
+            val right = ShortArray(frames)
+            for (i in 0 until frames) {
+                left[i] = interleaved[i * 2]
+                right[i] = interleaved[i * 2 + 1]
+            }
+            return left to right
         }
 
         fun computeRms(samples: ShortArray, stereoSplit: Boolean): Triple<Float, Float, Float> {
@@ -219,5 +302,54 @@ class PcmAudioStreamer(
             val rmsR = sqrt(sumR / pairs.coerceAtLeast(1)).toFloat().coerceIn(0f, 1f)
             return Triple(maxOf(rmsL, rmsR), rmsL, rmsR)
         }
+    }
+}
+
+/**
+ * Thread-safe fixed-capacity PCM16 ring buffer retaining the most recent 1.0 second of microphone audio
+ * (32,000 bytes at 16 kHz mono PCM16, or 64,000 bytes stereo) for seamless zero-word-loss replay
+ * when failing over between Mac LAN / Cloud / On-Device tiers.
+ */
+class PcmReplayRingBuffer(
+    private val maxBytes: Int = 32_000,
+) {
+    private val chunks = ArrayDeque<ByteArray>()
+    private var bufferedBytes = 0
+
+    @Synchronized
+    fun append(pcmBytes: ByteArray) {
+        if (pcmBytes.isEmpty()) return
+        val copy = if (pcmBytes.size > maxBytes) {
+            pcmBytes.copyOfRange(pcmBytes.size - maxBytes, pcmBytes.size)
+        } else {
+            pcmBytes.copyOf()
+        }
+        chunks.addLast(copy)
+        bufferedBytes += copy.size
+        while (bufferedBytes > maxBytes && chunks.isNotEmpty()) {
+            val removed = chunks.removeFirst()
+            bufferedBytes -= removed.size
+        }
+    }
+
+    @Synchronized
+    fun snapshotBytes(): ByteArray {
+        if (bufferedBytes <= 0) return ByteArray(0)
+        val out = ByteArray(bufferedBytes)
+        var offset = 0
+        for (chunk in chunks) {
+            System.arraycopy(chunk, 0, out, offset, chunk.size)
+            offset += chunk.size
+        }
+        return out
+    }
+
+    @Synchronized
+    fun sizeBytes(): Int = bufferedBytes
+
+    @Synchronized
+    fun clear() {
+        chunks.clear()
+        bufferedBytes = 0
     }
 }

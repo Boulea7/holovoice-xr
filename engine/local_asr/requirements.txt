@@ -1,7 +1,8 @@
-# Core local ASR & speaker embedding runtime (sherpa-onnx >= 1.12.10 aligns with Android 16 16KB ELF pages)
+# Core local ASR, Silero/TEN VAD & 192-dim CAM++ speaker embedding runtime
 sherpa-onnx>=1.12.10
 numpy>=1.26.0
 websockets>=13.0
 
-# Optional alternative ASR backend (uncomment to run --backend faster-whisper)
+# Optional alternative local ASR backends (uncomment to enable)
 # faster-whisper>=1.0.3
+# mlx-whisper>=0.4.0

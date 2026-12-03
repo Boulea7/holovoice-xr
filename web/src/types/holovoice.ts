@@ -1,4 +1,8 @@
-export type ProviderId = 'demo' | 'openai' | 'doubao' | 'local'
+export type ProviderId = 'local' | 'openai' | 'doubao' | 'deepgram'
+
+export type ComputeTier = 'on_device' | 'mac_lan' | 'phone_companion' | 'cloud_realtime'
+
+export type AnchoringMode = 'face_stage' | 'gaze_pin' | 'radial_seat' | 'peripheral_hud'
 
 export type DisplayMode = 'spatial' | 'galgame' | 'feishu'
 
@@ -7,7 +11,7 @@ export type SpeakerRole = 'self' | 'interlocutor'
 export type VadMode = 'semantic_vad' | 'server_vad' | 'client_vad'
 
 export type ConnectionState =
-  | 'offline-demo'
+  | 'disconnected'
   | 'connecting'
   | 'connected'
   | 'reconnecting'
@@ -21,6 +25,9 @@ export interface SpatialAnchor {
   x: number
   y: number
   z: number
+  worldAnchorUuid?: string
+  faceTrackId?: string
+  source?: 'face_stage' | 'gaze_pin' | 'radial_seat' | 'peripheral_hud' | 'daemon'
 }
 
 export interface Speaker {
@@ -56,10 +63,10 @@ export interface CaptionSegment {
 }
 
 export interface ProviderReadiness {
-  demo: boolean
+  local: boolean
   openai: boolean
   doubao: boolean
-  local: boolean
+  deepgram: boolean
 }
 
 export interface DaemonHealth {
@@ -73,11 +80,14 @@ export interface DaemonHealth {
   speakersCount: number
   segmentsCount: number
   providersReady: ProviderReadiness
+  computeTier?: ComputeTier
+  translationReady?: boolean
 }
 
 export interface HoloVoiceConfig {
   provider: ProviderId
   daemonUrl: string
+  pairingToken: string
   targetLang: string
   bilingual: boolean
   vadMode: VadMode
@@ -118,24 +128,77 @@ export type ServerEvent =
       tsMs: number
     }
 
-export const CANONICAL_SPEAKER_COLORS: Record<string, string> = {
-  me: '#38BDF8',
-  alice: '#A78BFA',
-  kenji: '#34D399',
-  mina: '#F472B6',
+export const SELF_SPEAKER_COLOR = '#38BDF8'
+
+export const SPEAKER_COLOR_PALETTE: readonly string[] = [
+  '#A78BFA',
+  '#34D399',
+  '#F472B6',
+  '#FBBF24',
+  '#60A5FA',
+  '#FB7185',
+  '#2DD4BF',
+  '#C084FC',
+]
+
+export function colorForSpeakerId(id: string, index = 0): string {
+  if (id === 'me') return SELF_SPEAKER_COLOR
+  let hash = 0
+  for (let i = 0; i < id.length; i += 1) {
+    hash = (hash * 31 + id.charCodeAt(i)) >>> 0
+  }
+  const slot = (hash + index) % SPEAKER_COLOR_PALETTE.length
+  return SPEAKER_COLOR_PALETTE[slot]
+}
+
+export function createWearerSelfSpeaker(name = '我'): Speaker {
+  return {
+    id: 'me',
+    name,
+    role: 'self',
+    colorHex: SELF_SPEAKER_COLOR,
+    enrolled: false,
+    confidence: 0,
+    anchor: {
+      azimuthDeg: 0,
+      elevationDeg: -18,
+      distanceM: 1.25,
+      pinned: true,
+      x: 0,
+      y: -0.36,
+      z: -1.19,
+      source: 'peripheral_hud',
+    },
+    active: false,
+    lastSpokeMs: 0,
+  }
+}
+
+export function deriveComputeTier(
+  provider: ProviderId,
+  connectionState: ConnectionState,
+  daemonHealth?: DaemonHealth | null,
+): ComputeTier {
+  if (daemonHealth?.computeTier) return daemonHealth.computeTier
+  if (provider === 'openai' || provider === 'doubao' || provider === 'deepgram') {
+    return 'cloud_realtime'
+  }
+  if (connectionState === 'connected') return 'mac_lan'
+  return 'mac_lan'
 }
 
 export const DEFAULT_CONFIG: HoloVoiceConfig = {
-  provider: 'demo',
+  provider: 'local',
   daemonUrl: 'http://127.0.0.1:9488',
-  targetLang: 'en',
+  pairingToken: '',
+  targetLang: 'zh',
   bilingual: true,
   vadMode: 'semantic_vad',
   sampleRateHz: 16000,
   openAiModel: 'gpt-4o-transcribe',
   openAiBaseUrl: 'wss://api.openai.com/v1/realtime?intent=transcription',
   doubaoEndpoint: 'wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async',
-  localModel: 'sherpa-onnx SenseVoiceSmall + 3D-Speaker CAM++',
+  localModel: 'sherpa-onnx Zipformer + SenseVoiceSmall + 3D-Speaker CAM++',
 }
 
 type JsonRecord = Record<string, unknown>
@@ -184,21 +247,21 @@ function readBoolean(rec: JsonRecord | null, keys: string[], fallback = false): 
 }
 
 export function normalizeProviderId(value: unknown): ProviderId {
-  if (value === 'openai' || value === 'doubao' || value === 'local' || value === 'demo') {
+  if (value === 'openai' || value === 'doubao' || value === 'local' || value === 'deepgram') {
     return value
   }
-  return 'demo'
+  return 'local'
 }
 
 export function normalizeAnchor(raw: unknown): SpatialAnchor {
   const rec = asRecord(raw)
   const azimuthDeg = readNumber(rec, ['azimuth_deg', 'azimuthDeg'], 0)
-  const elevationDeg = readNumber(rec, ['elevation_deg', 'elevationDeg'], 0)
-  const distanceM = Math.max(0.6, readNumber(rec, ['distance_m', 'distanceM'], 1.8))
+  const elevationDeg = readNumber(rec, ['elevation_deg', 'elevationDeg'], -4)
+  const distanceM = Math.max(0.6, readNumber(rec, ['distance_m', 'distanceM'], 1.7))
   const azRad = (azimuthDeg * Math.PI) / 180
   const elRad = (elevationDeg * Math.PI) / 180
   const defaultX = Number((Math.sin(azRad) * Math.cos(elRad) * distanceM).toFixed(3))
-  const defaultY = Number((Math.sin(elRad) * distanceM).toFixed(3))
+  const defaultY = Number((Math.sin(elRad) * distanceM - 0.32).toFixed(3))
   const defaultZ = Number((-Math.cos(azRad) * Math.cos(elRad) * distanceM).toFixed(3))
 
   return {
@@ -209,6 +272,8 @@ export function normalizeAnchor(raw: unknown): SpatialAnchor {
     x: readNumber(rec, ['x'], defaultX),
     y: readNumber(rec, ['y'], defaultY),
     z: readNumber(rec, ['z'], defaultZ),
+    worldAnchorUuid: readOptionalString(rec, ['world_anchor_uuid', 'worldAnchorUuid']),
+    faceTrackId: readOptionalString(rec, ['face_track_id', 'faceTrackId']),
   }
 }
 
@@ -224,12 +289,8 @@ export function normalizeSpeaker(raw: unknown): Speaker | null {
     id,
     name: readString(rec, ['name', 'speaker_name', 'speakerName'], id),
     role,
-    colorHex: readString(
-      rec,
-      ['color_hex', 'colorHex'],
-      CANONICAL_SPEAKER_COLORS[id] ?? '#60A5FA',
-    ),
-    enrolled: readBoolean(rec, ['enrolled'], role === 'self'),
+    colorHex: readString(rec, ['color_hex', 'colorHex'], colorForSpeakerId(id)),
+    enrolled: readBoolean(rec, ['enrolled'], false),
     confidence: readNumber(rec, ['confidence'], 0.92),
     anchor: normalizeAnchor(rec.anchor),
     active: readBoolean(rec, ['active'], false),
@@ -258,7 +319,7 @@ export function normalizeSegment(raw: unknown): CaptionSegment | null {
     isSelf: readBoolean(rec, ['is_self', 'isSelf'], speakerId === 'me'),
     text,
     translation: readOptionalString(rec, ['translation']),
-    lang: readString(rec, ['lang'], 'en'),
+    lang: readString(rec, ['lang'], 'auto'),
     targetLang: readOptionalString(rec, ['target_lang', 'targetLang']),
     isFinal: readBoolean(rec, ['is_final', 'isFinal'], true),
     confidence: readNumber(rec, ['confidence'], 0.94),
@@ -279,7 +340,7 @@ export function normalizeHealth(raw: unknown): DaemonHealth {
 
   return {
     ok: readBoolean(rec, ['ok'], false),
-    version: readString(rec, ['version'], '0.1.0'),
+    version: readString(rec, ['version'], '0.2.0'),
     provider: normalizeProviderId(rec?.provider),
     running: readBoolean(rec, ['running'], true),
     sampleRateHz: readNumber(rec, ['sample_rate_hz', 'sampleRateHz'], 16000),
@@ -288,11 +349,12 @@ export function normalizeHealth(raw: unknown): DaemonHealth {
     speakersCount: readNumber(rec, ['speakers_count', 'speakersCount'], 0),
     segmentsCount: readNumber(rec, ['segments_count', 'segmentsCount'], 0),
     providersReady: {
-      demo: readBoolean(readinessRec, ['demo'], true),
+      local: readBoolean(readinessRec, ['local'], false),
       openai: readBoolean(readinessRec, ['openai'], false),
       doubao: readBoolean(readinessRec, ['doubao'], false),
-      local: readBoolean(readinessRec, ['local'], false),
+      deepgram: readBoolean(readinessRec, ['deepgram'], false),
     },
+    translationReady: readBoolean(rec, ['translation_ready', 'translationReady'], false),
   }
 }
 

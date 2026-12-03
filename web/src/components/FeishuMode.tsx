@@ -3,15 +3,18 @@ import { useMemo, useState } from 'react'
 import {
   exportSegmentsToMarkdown,
   exportSegmentsToSrt,
+  exportSegmentsToVtt,
   filterSegments,
   formatClockTime,
   groupConsecutiveSegments,
   triggerBrowserDownload,
   type TranscriptFilterScope,
 } from '../engine/exporters'
+import type { Translations } from '../i18n'
 import type { CaptionSegment, Speaker } from '../types/holovoice'
 
 interface FeishuModeProps {
+  t: Translations
   speakers: Speaker[]
   segments: CaptionSegment[]
   livePartial: CaptionSegment | null
@@ -23,6 +26,7 @@ interface FeishuModeProps {
 }
 
 export function FeishuMode({
+  t,
   speakers,
   segments,
   livePartial,
@@ -90,23 +94,29 @@ export function FeishuMode({
   const handleExportSrt = () => {
     const content = exportSegmentsToSrt(filteredSegments, bilingual)
     triggerBrowserDownload('holovoice-xr-transcript.srt', content, 'application/x-subrip')
-    onNotify(`Exported ${filteredSegments.length} captions to SRT`)
+    onNotify(`${t.exportSrt} (${filteredSegments.length})`)
+  }
+
+  const handleExportVtt = () => {
+    const content = exportSegmentsToVtt(filteredSegments, bilingual)
+    triggerBrowserDownload('holovoice-xr-transcript.vtt', content, 'text/vtt;charset=utf-8')
+    onNotify(`${t.exportVtt} (${filteredSegments.length})`)
   }
 
   const handleExportMarkdown = () => {
     const content = exportSegmentsToMarkdown(filteredSegments, speakers, bilingual)
     triggerBrowserDownload('holovoice-xr-transcript.md', content, 'text/markdown;charset=utf-8')
-    onNotify(`Exported ${filteredSegments.length} captions to Markdown`)
+    onNotify(`${t.exportMd} (${filteredSegments.length})`)
   }
 
   return (
     <section
       className="hv-feishu-layout"
       style={detachedOnly ? { gridTemplateColumns: '1fr', padding: '16px' } : undefined}
-      aria-label="Feishu Calm Live-Captions and Transcript Drawer"
+      aria-label={t.feishuTitle}
       data-testid="feishu-stage"
     >
-      {/* Calm distraction-free bottom live-captions HUD */}
+      {/* Calm bottom live-captions HUD */}
       {!detachedOnly && (
         <div className="hv-feishu-ambient">
           <article className="hv-feishu-hud hv-glass-elevated" enable-xr data-testid="feishu-live-hud">
@@ -120,8 +130,8 @@ export function FeishuMode({
                     } as React.CSSProperties
                   }
                 />
-                <span>{activeCaption?.speakerName ?? 'Listening'}</span>
-                {activeCaption?.isSelf && <span className="hv-pin-chip">Self</span>}
+                <span>{activeCaption?.speakerName ?? t.feishuTitle}</span>
+                {activeCaption?.isSelf && <span className="hv-pin-chip">{t.feishuFilterSelf}</span>}
               </span>
 
               <button
@@ -130,14 +140,12 @@ export function FeishuMode({
                 onClick={() => setDrawerOpen((open) => !open)}
                 data-testid="feishu-drawer-toggle"
               >
-                {drawerOpen ? 'Hide Transcript' : `Transcript (${segments.length})`}
+                {drawerOpen ? t.feishuHideTranscript : `${t.navFeishu} (${segments.length})`}
               </button>
             </div>
 
             <p className={`hv-feishu-hud-text${activeCaption && !activeCaption.isFinal ? ' partial' : ''}`}>
-              {activeCaption
-                ? activeCaption.text
-                : 'Calm live captions active. Speech will appear here cleanly.'}
+              {activeCaption ? activeCaption.text : t.galgameWaiting}
             </p>
 
             {bilingual && activeCaption?.translation && (
@@ -147,19 +155,21 @@ export function FeishuMode({
         </div>
       )}
 
-      {/* Collapsible Searchable Speaker-Grouped Transcript Drawer */}
+      {/* Searchable Speaker-Grouped Transcript Drawer */}
       {(drawerOpen || detachedOnly) && (
         <aside
           className="hv-feishu-drawer hv-glass-elevated"
           style={detachedOnly ? { width: '100%', height: '100%' } : undefined}
-          aria-label="Speaker-grouped transcript drawer"
+          aria-label={t.feishuTitle}
           data-testid="feishu-transcript-drawer"
           enable-xr
         >
           <div className="hv-drawer-head">
             <div>
-              <h2 className="hv-drawer-title">Live Transcript</h2>
-              <span className="hv-card-meta">{filteredSegments.length} turns</span>
+              <h2 className="hv-drawer-title">{t.feishuTitle}</h2>
+              <span className="hv-card-meta">
+                {filteredSegments.length} {t.feishuTurns}
+              </span>
             </div>
             {!detachedOnly && onDetachWindow && (
               <button
@@ -168,29 +178,27 @@ export function FeishuMode({
                 onClick={onDetachWindow}
                 data-testid="feishu-detach-window-btn"
               >
-                Detach Window
+                {t.feishuDetach}
               </button>
             )}
           </div>
 
-          {/* Zero autoFocus search input */}
           <input
             type="search"
             className="hv-search-input"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search captions, speakers, or translations..."
-            aria-label="Search transcript"
+            placeholder={t.feishuSearchPlaceholder}
+            aria-label={t.feishuSearchPlaceholder}
             data-testid="feishu-search-input"
           />
 
-          {/* Self vs Others filter bar */}
-          <div className="hv-filter-row" role="group" aria-label="Filter by speaker role">
+          <div className="hv-filter-row" role="group" aria-label={t.filterRoleAria}>
             {(
               [
-                ['all', 'All'],
-                ['self', 'Self'],
-                ['others', 'Others'],
+                ['all', t.feishuFilterAll],
+                ['self', t.feishuFilterSelf],
+                ['others', t.feishuFilterOthers],
               ] as const
             ).map(([value, label]) => (
               <button
@@ -208,8 +216,7 @@ export function FeishuMode({
             ))}
           </div>
 
-          {/* Per-speaker quick filter chips */}
-          <div className="hv-filter-row" role="group" aria-label="Filter by individual speaker">
+          <div className="hv-filter-row" role="group" aria-label={t.filterSpeakerAria}>
             {speakers.map((spk) => (
               <button
                 key={spk.id}
@@ -228,11 +235,10 @@ export function FeishuMode({
             ))}
           </div>
 
-          {/* Speaker-grouped transcript list with 1-click speaker rename */}
           <div className="hv-transcript-list" data-testid="feishu-transcript-list">
             {grouped.length === 0 ? (
               <div className="hv-transcript-group">
-                <p className="hv-transcript-line">No transcript segments match your current filter.</p>
+                <p className="hv-transcript-line">{t.feishuEmpty}</p>
               </div>
             ) : (
               grouped.map((group) => {
@@ -253,7 +259,7 @@ export function FeishuMode({
                       <span className="hv-speaker-tag">
                         <span className="hv-speaker-dot" />
                         <span>{spk?.name ?? group.speakerName}</span>
-                        {group.isSelf && <span className="hv-pin-chip">Self</span>}
+                        {group.isSelf && <span className="hv-pin-chip">{t.feishuFilterSelf}</span>}
                       </span>
 
                       <div className="hv-card-meta">
@@ -267,7 +273,7 @@ export function FeishuMode({
                             }
                             data-testid={`rename-speaker-${group.speakerId}`}
                           >
-                            Rename
+                            {t.rememberVoice}
                           </button>
                         )}
                       </div>
@@ -279,12 +285,13 @@ export function FeishuMode({
                           type="text"
                           className="hv-rename-input"
                           value={renameDraft}
+                          placeholder={t.renamePlaceholder}
                           onChange={(e) => setRenameDraft(e.target.value)}
                           onKeyDown={(e) => {
                             if (e.key === 'Enter') commitRename()
                             if (e.key === 'Escape') cancelRename()
                           }}
-                          aria-label="New speaker name"
+                          aria-label={t.renamePlaceholder}
                           data-testid="rename-speaker-input"
                         />
                         <button
@@ -293,14 +300,14 @@ export function FeishuMode({
                           onClick={commitRename}
                           data-testid="rename-speaker-save"
                         >
-                          Save
+                          {t.save}
                         </button>
                         <button
                           type="button"
                           className="hv-pill-btn"
                           onClick={cancelRename}
                         >
-                          Cancel
+                          {t.cancel}
                         </button>
                       </div>
                     )}
@@ -326,7 +333,15 @@ export function FeishuMode({
               onClick={handleExportSrt}
               data-testid="export-srt-btn"
             >
-              Export SRT
+              {t.exportSrt}
+            </button>
+            <button
+              type="button"
+              className="hv-pill-btn"
+              onClick={handleExportVtt}
+              data-testid="export-vtt-btn"
+            >
+              {t.exportVtt}
             </button>
             <button
               type="button"
@@ -334,7 +349,7 @@ export function FeishuMode({
               onClick={handleExportMarkdown}
               data-testid="export-md-btn"
             >
-              Export Markdown
+              {t.exportMd}
             </button>
           </div>
         </aside>

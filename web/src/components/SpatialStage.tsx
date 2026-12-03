@@ -8,51 +8,80 @@ import {
   UnlitMaterial,
 } from '@webspatial/react-sdk'
 import {
-  CARD_VERTICAL_OFFSET_M,
-  clamp,
+  CRANIUM_UPPER_CHEST_OFFSET_M,
+  RADIAL_SEAT_PRESETS,
   projectSpeakerToStage,
+  radialSeatToAnchor,
   stagePointToAnchor,
 } from '../engine/spatialMath'
-import type { CaptionSegment, SpatialAnchor, Speaker } from '../types/holovoice'
+import type { Translations } from '../i18n'
+import type {
+  AnchoringMode,
+  CaptionSegment,
+  ComputeTier,
+  ConnectionState,
+  SpatialAnchor,
+  Speaker,
+} from '../types/holovoice'
 
 interface SpatialStageProps {
+  t: Translations
   speakers: Speaker[]
   segments: CaptionSegment[]
   livePartial: CaptionSegment | null
   bilingual: boolean
   spatialReady: boolean
-  faceTrackingActive: boolean
+  connectionState: ConnectionState
+  computeTier: ComputeTier
+  anchoringMode: AnchoringMode
   headYawDeg: number
-  onHeadYawChange: (yawDeg: number) => void
-  onToggleFaceTracking: () => void
+  daemonUrl: string
+  onAnchoringModeChange: (mode: AnchoringMode) => void
+  onFocusSpeakerAzimuth: (azimuthDeg: number) => void
   onPinAnchor: (speakerId: string, anchor: SpatialAnchor) => void
-  onResetAnchor: (speakerId: string) => void
+  onUnpinAnchor: (speakerId: string) => void
+  onRenameSpeaker: (speakerId: string, newName: string) => void
+  onConnectNow: () => void
+  onOpenSettings: () => void
 }
 
 interface DragState {
   speakerId: string
   pointerId: number
-  startClientX: number
-  startClientY: number
 }
 
+const ANCHORING_MODES: readonly AnchoringMode[] = [
+  'face_stage',
+  'gaze_pin',
+  'radial_seat',
+  'peripheral_hud',
+]
+
 export function SpatialStage({
+  t,
   speakers,
   segments,
   livePartial,
   bilingual,
   spatialReady,
-  faceTrackingActive,
+  connectionState,
+  computeTier,
+  anchoringMode,
   headYawDeg,
-  onHeadYawChange,
-  onToggleFaceTracking,
+  daemonUrl,
+  onAnchoringModeChange,
+  onFocusSpeakerAzimuth,
   onPinAnchor,
-  onResetAnchor,
+  onUnpinAnchor,
+  onRenameSpeaker,
+  onConnectNow,
+  onOpenSettings,
 }: SpatialStageProps) {
   const stageRef = useRef<HTMLDivElement | null>(null)
   const [dragState, setDragState] = useState<DragState | null>(null)
-  const [stagePanPointerId, setStagePanPointerId] = useState<number | null>(null)
-  const panOriginRef = useRef<{ x: number; yaw: number }>({ x: 0, yaw: 0 })
+  const [renamingId, setRenamingId] = useState<string | null>(null)
+  const [renameDraft, setRenameDraft] = useState('')
+  const [selectedSeatSpeakerId, setSelectedSeatSpeakerId] = useState<string | null>(null)
 
   const latestBySpeaker = useMemo(() => {
     const map = new Map<string, CaptionSegment>()
@@ -66,7 +95,7 @@ export function SpatialStage({
   }, [segments, livePartial])
 
   const selfSpeaker = useMemo(
-    () => speakers.find((s) => s.role === 'self') ?? speakers[0],
+    () => speakers.find((s) => s.role === 'self'),
     [speakers],
   )
 
@@ -85,27 +114,37 @@ export function SpatialStage({
     [interlocutors, headYawDeg, latestBySpeaker],
   )
 
-  const visibleSpeakers = projectedInterlocutors.filter((item) => item.projection.visible)
-  const leftOffFov = projectedInterlocutors.filter(
-    (item) => item.projection.offFovDirection === 'left',
-  )
-  const rightOffFov = projectedInterlocutors.filter(
-    (item) => item.projection.offFovDirection === 'right',
-  )
+  const visibleSpeakers =
+    anchoringMode === 'peripheral_hud'
+      ? projectedInterlocutors
+      : projectedInterlocutors.filter((item) => item.projection.visible)
+
+  const leftOffFov =
+    anchoringMode === 'peripheral_hud'
+      ? []
+      : projectedInterlocutors.filter((item) => item.projection.offFovDirection === 'left')
+
+  const rightOffFov =
+    anchoringMode === 'peripheral_hud'
+      ? []
+      : projectedInterlocutors.filter((item) => item.projection.offFovDirection === 'right')
 
   const selfCaption = selfSpeaker ? latestBySpeaker.get(selfSpeaker.id) : undefined
 
+  const activeSeatSpeaker = useMemo(() => {
+    if (selectedSeatSpeakerId) {
+      const found = interlocutors.find((s) => s.id === selectedSeatSpeakerId)
+      if (found) return found
+    }
+    return interlocutors.find((s) => s.active) ?? interlocutors[0] ?? null
+  }, [interlocutors, selectedSeatSpeakerId])
+
   const handleCardPointerDown = useCallback(
     (speakerId: string, event: React.PointerEvent<HTMLDivElement>) => {
-      if ((event.target as HTMLElement).closest('button')) return
+      if ((event.target as HTMLElement).closest('button, input')) return
       event.stopPropagation()
       event.currentTarget.setPointerCapture(event.pointerId)
-      setDragState({
-        speakerId,
-        pointerId: event.pointerId,
-        startClientX: event.clientX,
-        startClientY: event.clientY,
-      })
+      setDragState({ speakerId, pointerId: event.pointerId })
     },
     [],
   )
@@ -136,52 +175,33 @@ export function SpatialStage({
     [dragState],
   )
 
-  const handleStagePointerDown = useCallback(
-    (event: React.PointerEvent<HTMLDivElement>) => {
-      if ((event.target as HTMLElement).closest('button, .hv-speaker-anchor, .hv-self-dock')) {
-        return
-      }
-      event.currentTarget.setPointerCapture(event.pointerId)
-      setStagePanPointerId(event.pointerId)
-      panOriginRef.current = { x: event.clientX, yaw: headYawDeg }
-    },
-    [headYawDeg],
-  )
+  const beginInlineRename = (speaker: Speaker) => {
+    setRenamingId(speaker.id)
+    setRenameDraft(speaker.name)
+  }
 
-  const handleStagePointerMove = useCallback(
-    (event: React.PointerEvent<HTMLDivElement>) => {
-      if (stagePanPointerId !== event.pointerId) return
-      const dx = event.clientX - panOriginRef.current.x
-      const nextYaw = clamp(Math.round(panOriginRef.current.yaw - dx * 0.14), -60, 60)
-      onHeadYawChange(nextYaw)
-    },
-    [stagePanPointerId, onHeadYawChange],
-  )
+  const commitInlineRename = () => {
+    if (!renamingId) return
+    const cleaned = renameDraft.trim()
+    if (cleaned) {
+      onRenameSpeaker(renamingId, cleaned)
+    }
+    setRenamingId(null)
+    setRenameDraft('')
+  }
 
-  const handleStagePointerUp = useCallback(
-    (event: React.PointerEvent<HTMLDivElement>) => {
-      if (stagePanPointerId !== event.pointerId) return
-      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-        event.currentTarget.releasePointerCapture(event.pointerId)
-      }
-      setStagePanPointerId(null)
-    },
-    [stagePanPointerId],
-  )
+  const hasLiveInterlocutors = interlocutors.length > 0
 
   return (
     <section
       ref={stageRef}
       className="hv-spatial-stage"
-      aria-label="Spatial Per-Speaker MR Stage"
+      aria-label={t.navSpatial}
       data-testid="spatial-stage"
       enable-xr-monitor
-      onPointerDown={handleStagePointerDown}
-      onPointerMove={handleStagePointerMove}
-      onPointerUp={handleStagePointerUp}
     >
-      {/* True 3D volumetric speaker anchor beacons when booted in WebSpatial SpaceWebAppRuntime */}
-      {spatialReady && (
+      {/* True 3D volumetric speaker anchor beacons when running inside WebSpatial OS */}
+      {spatialReady && hasLiveInterlocutors && (
         <div className="hv-reality-layer" aria-hidden="true">
           <Reality
             style={
@@ -202,7 +222,7 @@ export function SpatialStage({
                   key={`ent-${spk.id}`}
                   position={{
                     x: spk.anchor.x * 0.25,
-                    y: spk.anchor.y * 0.25 + CARD_VERTICAL_OFFSET_M * 0.15,
+                    y: spk.anchor.y * 0.25 + CRANIUM_UPPER_CHEST_OFFSET_M * 0.15,
                     z: spk.anchor.z * 0.12,
                   }}
                 >
@@ -217,51 +237,145 @@ export function SpatialStage({
         </div>
       )}
 
-      {/* Compact single spatial orientation compass strip */}
-      <div className="hv-compass-bar hv-glass" enable-xr>
-        <button
-          type="button"
-          className="hv-compass-btn"
-          onClick={() => onHeadYawChange(clamp(headYawDeg - 20, -60, 60))}
-          aria-label="Turn head view left"
-        >
-          ← 20°
-        </button>
-        <div className="hv-compass-meta" data-testid="head-yaw-readout">
-          <span>Head Yaw {headYawDeg > 0 ? `+${headYawDeg}°` : `${headYawDeg}°`}</span>
-          <span>·</span>
-          <span>FOV ±32°</span>
-          <span>·</span>
-          <span>Drop -0.35m</span>
+      {/* Multi-Mode 3D Anchoring Selector + Live Compute Tier Pill (ZERO manual yaw simulation buttons!) */}
+      <div className="hv-compass-bar hv-glass" enable-xr data-testid="anchoring-mode-bar">
+        <span className="hv-tier-pill" data-testid="compute-tier-pill">
+          <span
+            className={`hv-status-dot${
+              connectionState === 'connected'
+                ? ''
+                : connectionState === 'connecting' || connectionState === 'reconnecting'
+                  ? ' warn'
+                  : ' offline'
+            }`}
+          />
+          <span>{t.computeTier[computeTier]}</span>
+        </span>
+
+        <div className="hv-mode-pill-group" role="tablist" aria-label={t.anchoringModeAria}>
+          {ANCHORING_MODES.map((m) => (
+            <button
+              key={m}
+              type="button"
+              role="tab"
+              aria-selected={anchoringMode === m}
+              className={`hv-compass-btn${anchoringMode === m ? ' active' : ''}`}
+              onClick={() => onAnchoringModeChange(m)}
+              data-testid={`anchor-mode-${m}`}
+            >
+              {t.anchoringModes[m]}
+            </button>
+          ))}
         </div>
-        <button
-          type="button"
-          className="hv-compass-btn"
-          onClick={() => onHeadYawChange(0)}
-          aria-label="Recenter spatial view"
-        >
-          Center
-        </button>
-        <button
-          type="button"
-          className="hv-compass-btn"
-          onClick={() => onHeadYawChange(clamp(headYawDeg + 20, -60, 60))}
-          aria-label="Turn head view right"
-        >
-          20° →
-        </button>
-        <button
-          type="button"
-          className={`hv-compass-btn${faceTrackingActive ? ' active' : ''}`}
-          onClick={onToggleFaceTracking}
-          aria-pressed={faceTrackingActive}
-          data-testid="facebox-toggle-btn"
-        >
-          {faceTrackingActive ? 'FaceBox EMA: On' : 'FaceBox EMA: Off'}
-        </button>
       </div>
 
-      {/* Left Off-FOV indicator chips */}
+      {/* Radial Seat Map Quick Assignment Panel (10 / 12 / 2 o'clock + 9 / 3 o'clock) */}
+      {anchoringMode === 'radial_seat' && hasLiveInterlocutors && (
+        <div className="hv-radial-panel hv-glass-elevated" data-testid="radial-seat-panel" enable-xr>
+          <div className="hv-radial-head">
+            <span className="hv-radial-title">{t.radialSeatTitle}</span>
+            <span className="hv-card-meta">{t.radialSeatHint}</span>
+          </div>
+          <div className="hv-radial-speakers">
+            {interlocutors.map((spk) => (
+              <button
+                key={spk.id}
+                type="button"
+                className={`hv-pill-btn${activeSeatSpeaker?.id === spk.id ? ' active' : ''}`}
+                onClick={() => setSelectedSeatSpeakerId(spk.id)}
+              >
+                <span
+                  className="hv-speaker-dot"
+                  style={{ '--speaker-color': spk.colorHex } as React.CSSProperties}
+                />
+                <span>{spk.name}</span>
+              </button>
+            ))}
+          </div>
+          {activeSeatSpeaker && (
+            <div className="hv-radial-seats">
+              {RADIAL_SEAT_PRESETS.map((preset) => (
+                <button
+                  key={preset.clockHour}
+                  type="button"
+                  className={`hv-compass-btn${
+                    Math.abs(activeSeatSpeaker.anchor.azimuthDeg - preset.azimuthDeg) <= 6 ? ' active' : ''
+                  }`}
+                  onClick={() => onPinAnchor(activeSeatSpeaker.id, radialSeatToAnchor(preset))}
+                  data-testid={`radial-seat-${preset.clockHour}`}
+                >
+                  {t.seatLabels[preset.clockHour]}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Truthful Empty / Setup Guide when disconnected or waiting for live speakers */}
+      {!hasLiveInterlocutors && (
+        <div className="hv-setup-wrap">
+          {connectionState !== 'connected' ? (
+            <div className="hv-setup-card hv-glass-elevated" data-testid="daemon-setup-guide" enable-xr>
+              <div className="hv-setup-header">
+                <span className="hv-tier-pill">
+                  <span className="hv-status-dot offline" />
+                  <span>{t.offline} · {daemonUrl}</span>
+                </span>
+                <h1 className="hv-setup-title">{t.setupTitle}</h1>
+                <p className="hv-setup-subtitle">{t.setupSubtitle}</p>
+              </div>
+
+              <div className="hv-setup-steps">
+                <div className="hv-setup-step">
+                  <div className="hv-setup-step-title">{t.setupStep1Title}</div>
+                  <code className="hv-setup-code">{t.setupStep1Cmd}</code>
+                </div>
+                <div className="hv-setup-step">
+                  <div className="hv-setup-step-title">{t.setupStep2Title}</div>
+                  <p className="hv-setup-step-desc">{t.setupStep2Desc}</p>
+                </div>
+                <div className="hv-setup-step">
+                  <div className="hv-setup-step-title">{t.setupStep3Title}</div>
+                  <p className="hv-setup-step-desc">{t.setupStep3Desc}</p>
+                </div>
+              </div>
+
+              <div className="hv-setup-actions">
+                <button
+                  type="button"
+                  className="hv-pill-btn primary"
+                  onClick={onConnectNow}
+                  data-testid="setup-connect-btn"
+                >
+                  {connectionState === 'connecting' ? t.connecting : t.setupConnectNow}
+                </button>
+                <button
+                  type="button"
+                  className="hv-pill-btn"
+                  onClick={onOpenSettings}
+                  data-testid="setup-settings-btn"
+                >
+                  {t.setupOpenSettings}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="hv-setup-card hv-glass-elevated" data-testid="live-listening-empty" enable-xr>
+              <div className="hv-setup-header">
+                <span className="hv-tier-pill">
+                  <span className="hv-status-dot" />
+                  <span>{t.connected} · {t.computeTier[computeTier]}</span>
+                </span>
+                <h2 className="hv-setup-title">{t.listeningTitle}</h2>
+                <p className="hv-setup-subtitle">{t.listeningSubtitle}</p>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Left Off-FOV Directional Chevrons */}
       {leftOffFov.length > 0 && (
         <div className="hv-off-fov-stack left" data-testid="off-fov-left">
           {leftOffFov.map(({ speaker, projection }) => (
@@ -270,10 +384,10 @@ export function SpatialStage({
               type="button"
               className={`hv-off-fov-chip hv-glass-elevated${speaker.active ? ' speaking' : ''}`}
               style={{ '--speaker-color': speaker.colorHex } as React.CSSProperties}
-              onClick={() => onHeadYawChange(clamp(Math.round(speaker.anchor.azimuthDeg), -60, 60))}
+              onClick={() => onFocusSpeakerAzimuth(Math.round(speaker.anchor.azimuthDeg))}
               data-testid={`off-fov-chip-${speaker.id}`}
             >
-              <span aria-hidden="true">←</span>
+              <span aria-hidden="true">‹</span>
               <span className="hv-speaker-dot" />
               <span>
                 {speaker.name} · {projection.offFovAngleDeg}°
@@ -283,7 +397,7 @@ export function SpatialStage({
         </div>
       )}
 
-      {/* Right Off-FOV indicator chips */}
+      {/* Right Off-FOV Directional Chevrons */}
       {rightOffFov.length > 0 && (
         <div className="hv-off-fov-stack right" data-testid="off-fov-right">
           {rightOffFov.map(({ speaker, projection }) => (
@@ -292,104 +406,199 @@ export function SpatialStage({
               type="button"
               className={`hv-off-fov-chip hv-glass-elevated${speaker.active ? ' speaking' : ''}`}
               style={{ '--speaker-color': speaker.colorHex } as React.CSSProperties}
-              onClick={() => onHeadYawChange(clamp(Math.round(speaker.anchor.azimuthDeg), -60, 60))}
+              onClick={() => onFocusSpeakerAzimuth(Math.round(speaker.anchor.azimuthDeg))}
               data-testid={`off-fov-chip-${speaker.id}`}
             >
               <span className="hv-speaker-dot" />
               <span>
                 {speaker.name} · {projection.offFovAngleDeg}°
               </span>
-              <span aria-hidden="true">→</span>
+              <span aria-hidden="true">›</span>
             </button>
           ))}
         </div>
       )}
 
-      {/* Visible 3D-anchored Interlocutor Glass Subtitle Cards */}
-      {visibleSpeakers.map(({ speaker, projection, caption }) => {
-        const isDragging = dragState?.speakerId === speaker.id
-        const isLivePartial = Boolean(caption && !caption.isFinal)
-        const isSpeaking =
-          speaker.active || (livePartial !== null && livePartial.speakerId === speaker.id)
-
-        return (
-          <article
-            key={speaker.id}
-            className={`hv-speaker-anchor${isSpeaking ? ' speaking' : ''}${isDragging ? ' dragging' : ''}`}
-            style={
-              {
-                left: `${projection.xPct}%`,
-                top: `${projection.yPct}%`,
-                '--speaker-color': speaker.colorHex,
-              } as React.CSSProperties
-            }
-            data-testid={`speaker-card-${speaker.id}`}
-            enable-xr
-          >
-            <div className="hv-speaker-halo-row" aria-hidden="true">
-              <div className="hv-speaker-avatar">{speaker.name.slice(0, 1).toUpperCase()}</div>
-              <div className="hv-speaker-stem" />
-            </div>
-
-            <div
-              className="hv-caption-card hv-glass-elevated"
-              onPointerDown={(e) => handleCardPointerDown(speaker.id, e)}
-              onPointerMove={(e) => handleCardPointerMove(speaker, e)}
-              onPointerUp={(e) => handleCardPointerUp(speaker.id, e)}
-              role="region"
-              aria-label={`${speaker.name} spatial subtitle card`}
-            >
-              <div className="hv-caption-card-head">
-                <div className="hv-speaker-tag">
-                  <span className="hv-speaker-dot" />
-                  <span>{speaker.name}</span>
-                  {speaker.anchor.pinned && <span className="hv-pin-chip">Pinned</span>}
-                </div>
-                <div className="hv-card-meta">
-                  <span>{Math.round(speaker.confidence * 100)}%</span>
-                  <span>·</span>
-                  <span>{speaker.anchor.distanceM.toFixed(1)}m</span>
-                </div>
-              </div>
-
-              <p className={`hv-caption-text${isLivePartial ? ' partial' : ''}`}>
-                {caption
-                  ? caption.text
-                  : `${speaker.name} anchored at ${Math.round(speaker.anchor.azimuthDeg)}° — listening...`}
-              </p>
-
-              {bilingual && caption?.translation && (
-                <p className="hv-caption-translation">{caption.translation}</p>
-              )}
-
-              <div className="hv-caption-foot">
-                <span>
-                  {isLivePartial
-                    ? 'Streaming hypothesis...'
-                    : `Locked · ${Math.round(speaker.anchor.azimuthDeg)}°`}
-                </span>
-                {speaker.anchor.pinned ? (
+      {/* Visible 3D-Anchored Interlocutor Bilingual Subtitle Cards */}
+      {hasLiveInterlocutors && anchoringMode === 'peripheral_hud' ? (
+        <div className="hv-peripheral-hud-row" data-testid="peripheral-hud-row">
+          {visibleSpeakers.map(({ speaker, caption }) => {
+            const isLivePartial = Boolean(caption && !caption.isFinal)
+            const isSpeaking =
+              speaker.active || (livePartial !== null && livePartial.speakerId === speaker.id)
+            return (
+              <article
+                key={speaker.id}
+                className={`hv-caption-card hv-glass-elevated hv-peripheral-card${isSpeaking ? ' speaking' : ''}`}
+                style={{ '--speaker-color': speaker.colorHex } as React.CSSProperties}
+                data-testid={`speaker-card-${speaker.id}`}
+                enable-xr
+              >
+                <div className="hv-caption-card-head">
+                  <div className="hv-speaker-tag">
+                    <span className="hv-speaker-dot" />
+                    <span>{speaker.name}</span>
+                  </div>
                   <button
                     type="button"
                     className="hv-reset-pin-btn"
-                    onClick={() => onResetAnchor(speaker.id)}
+                    onClick={() => beginInlineRename(speaker)}
+                    data-testid={`inline-rename-${speaker.id}`}
                   >
-                    Unpin
+                    {t.rememberVoice}
                   </button>
-                ) : (
-                  <span>Drag to pin</span>
+                </div>
+                <p className={`hv-caption-text${isLivePartial ? ' partial' : ''}`}>
+                  {caption ? caption.text : t.streaming}
+                </p>
+                {bilingual && caption?.translation && (
+                  <p className="hv-caption-translation">{caption.translation}</p>
                 )}
-              </div>
-            </div>
-          </article>
-        )
-      })}
+              </article>
+            )
+          })}
+        </div>
+      ) : (
+        visibleSpeakers.map(({ speaker, projection, caption }) => {
+          const isDragging = dragState?.speakerId === speaker.id
+          const isLivePartial = Boolean(caption && !caption.isFinal)
+          const isSpeaking =
+            speaker.active || (livePartial !== null && livePartial.speakerId === speaker.id)
+          const isRenaming = renamingId === speaker.id
 
-      {/* Compact Docked Self ("Me") Caption Pill */}
+          return (
+            <article
+              key={speaker.id}
+              className={`hv-speaker-anchor${isSpeaking ? ' speaking' : ''}${isDragging ? ' dragging' : ''}`}
+              style={
+                {
+                  left: `${projection.xPct}%`,
+                  top: `${projection.yPct}%`,
+                  '--speaker-color': speaker.colorHex,
+                } as React.CSSProperties
+              }
+              data-testid={`speaker-card-${speaker.id}`}
+              enable-xr
+            >
+              <div className="hv-speaker-halo-row" aria-hidden="true">
+                <div className="hv-speaker-avatar">{speaker.name.slice(0, 1).toUpperCase()}</div>
+                <div className="hv-speaker-stem" />
+              </div>
+
+              <div
+                className="hv-caption-card hv-glass-elevated"
+                onPointerDown={(e) => handleCardPointerDown(speaker.id, e)}
+                onPointerMove={(e) => handleCardPointerMove(speaker, e)}
+                onPointerUp={(e) => handleCardPointerUp(speaker.id, e)}
+                role="region"
+                aria-label={`${speaker.name} ${t.speakerCardAriaSuffix}`}
+              >
+                <div className="hv-caption-card-head">
+                  <div className="hv-speaker-tag">
+                    <span className="hv-speaker-dot" />
+                    <span>{speaker.name}</span>
+                    {speaker.anchor.pinned && <span className="hv-pin-chip">{t.pinned}</span>}
+                  </div>
+                  <div className="hv-card-meta">
+                    <span>{Math.round(speaker.confidence * 100)}%</span>
+                    <span>·</span>
+                    <span>{speaker.anchor.distanceM.toFixed(1)}m</span>
+                  </div>
+                </div>
+
+                {isRenaming && (
+                  <div className="hv-rename-row" data-testid={`inline-rename-form-${speaker.id}`}>
+                    <input
+                      type="text"
+                      className="hv-rename-input"
+                      value={renameDraft}
+                      placeholder={t.renamePlaceholder}
+                      onChange={(e) => setRenameDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') commitInlineRename()
+                        if (e.key === 'Escape') setRenamingId(null)
+                      }}
+                      data-testid={`inline-rename-input-${speaker.id}`}
+                    />
+                    <button
+                      type="button"
+                      className="hv-pill-btn primary"
+                      onClick={commitInlineRename}
+                      data-testid={`inline-rename-save-${speaker.id}`}
+                    >
+                      {t.save}
+                    </button>
+                    <button
+                      type="button"
+                      className="hv-pill-btn"
+                      onClick={() => setRenamingId(null)}
+                    >
+                      {t.cancel}
+                    </button>
+                  </div>
+                )}
+
+                <p className={`hv-caption-text${isLivePartial ? ' partial' : ''}`}>
+                  {caption ? caption.text : t.streaming}
+                </p>
+
+                {bilingual && caption?.translation && (
+                  <p className="hv-caption-translation">{caption.translation}</p>
+                )}
+
+                <div className="hv-caption-foot">
+                  <span>
+                    {isLivePartial
+                      ? t.streaming
+                      : `${t.locked} · ${Math.round(speaker.anchor.azimuthDeg)}°`}
+                  </span>
+                  <div className="hv-caption-foot-actions">
+                    <button
+                      type="button"
+                      className="hv-reset-pin-btn"
+                      onClick={() => beginInlineRename(speaker)}
+                      data-testid={`inline-rename-${speaker.id}`}
+                    >
+                      {t.rememberVoice}
+                    </button>
+                    {speaker.anchor.pinned ? (
+                      <button
+                        type="button"
+                        className="hv-reset-pin-btn"
+                        onClick={() => onUnpinAnchor(speaker.id)}
+                        data-testid={`unpin-speaker-${speaker.id}`}
+                      >
+                        {t.unpin}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="hv-reset-pin-btn"
+                        onClick={() =>
+                          onPinAnchor(speaker.id, {
+                            ...speaker.anchor,
+                            pinned: true,
+                            source: 'gaze_pin',
+                          })
+                        }
+                        data-testid={`pin-speaker-${speaker.id}`}
+                      >
+                        {t.pinHere}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </article>
+          )
+        })
+      )}
+
+      {/* Subtle Wearer ("ME") Docked Lower-Peripheral Pill */}
       {selfSpeaker && (
         <aside
           className="hv-self-dock hv-glass"
-          aria-label="Self voice caption"
+          aria-label={t.selfDockRole}
           data-testid="self-caption-dock"
           enable-xr
         >
@@ -399,18 +608,18 @@ export function SpatialStage({
                 className="hv-speaker-dot"
                 style={{ '--speaker-color': selfSpeaker.colorHex } as React.CSSProperties}
               />
-              <span>{selfSpeaker.name} (Self)</span>
+              <span>
+                {selfSpeaker.name} · {t.selfDockRole}
+              </span>
             </span>
             <span>
               {selfSpeaker.enrolled
-                ? `Voiceprint Enrolled · ${Math.round(selfSpeaker.confidence * 100)}%`
-                : 'Voiceprint Not Enrolled'}
+                ? `${t.selfEnrolled} · ${Math.round(selfSpeaker.confidence * 100)}%`
+                : t.selfNotEnrolled}
             </span>
           </div>
           <p className={`hv-self-dock-text${selfCaption && !selfCaption.isFinal ? ' partial' : ''}`}>
-            {selfCaption
-              ? selfCaption.text
-              : 'Your own voice appears calmly here so interlocutor cards stay uncluttered.'}
+            {selfCaption ? selfCaption.text : t.selfWaiting}
           </p>
           {bilingual && selfCaption?.translation && (
             <p className="hv-self-dock-sub">{selfCaption.translation}</p>

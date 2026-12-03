@@ -13,7 +13,11 @@ import {
 } from './components/Icons'
 import { ProviderModal } from './components/ProviderModal'
 import { SpatialStage } from './components/SpatialStage'
-import { startAudioWorkletCapture, type MicStreamHandle } from './engine/audioCapture'
+import {
+  MicrophoneUnavailableError,
+  startAudioWorkletCapture,
+  type MicStreamHandle,
+} from './engine/audioCapture'
 import {
   enrollDaemonSpeaker,
   fetchDaemonHealth,
@@ -22,67 +26,53 @@ import {
   pinDaemonSpeakerAnchor,
   renameDaemonSpeaker,
 } from './engine/daemonClient'
-import {
-  createInitialDemoSpeakers,
-  createSeededDemoSegments,
-  OfflineDemoSimulator,
-} from './engine/demoSimulator'
-import {
-  applyFaceObservationsToSpeakers,
-  SpatialMlFaceBoxTracker,
-} from './engine/faceAnchorProvider'
+import { RADIAL_SEAT_PRESETS, radialSeatToAnchor } from './engine/spatialMath'
 import {
   isDetachedTranscriptScene,
   openDetachedTranscriptScene,
   SceneSyncBridge,
 } from './engine/spatialWindow'
+import { TRANSLATIONS, type Locale } from './i18n'
 import {
+  colorForSpeakerId,
+  createWearerSelfSpeaker,
   DEFAULT_CONFIG,
+  deriveComputeTier,
+  type AnchoringMode,
   type CaptionSegment,
   type ConnectionState,
   type DaemonHealth,
   type DisplayMode,
   type HoloVoiceConfig,
-  type ProviderId,
   type ServerEvent,
   type SpatialAnchor,
   type Speaker,
 } from './types/holovoice'
 
-const PROVIDER_SHORT_LABELS: Record<ProviderId, string> = {
-  demo: 'Demo Sim',
-  openai: 'OpenAI RT',
-  doubao: 'Doubao v3',
-  local: 'sherpa-onnx',
-}
-
 export function App() {
   const spatialReady = useSpatialReady()
+  const [locale, setLocale] = useState<Locale>('zh-CN')
+  const t = TRANSLATIONS[locale]
+
   const [mode, setMode] = useState<DisplayMode>('spatial')
+  const [anchoringMode, setAnchoringMode] = useState<AnchoringMode>('gaze_pin')
   const [railExpanded, setRailExpanded] = useState(false)
   const [providerModalOpen, setProviderModalOpen] = useState(false)
   const [config, setConfig] = useState<HoloVoiceConfig>(DEFAULT_CONFIG)
-  const [connectionState, setConnectionState] = useState<ConnectionState>('offline-demo')
+  const [connectionState, setConnectionState] = useState<ConnectionState>('disconnected')
   const [daemonHealth, setDaemonHealth] = useState<DaemonHealth | null>(null)
-  const [demoRunning, setDemoRunning] = useState(true)
-  const [faceTrackingActive, setFaceTrackingActive] = useState(true)
   const [headYawDeg, setHeadYawDeg] = useState(0)
   const [toast, setToast] = useState<string | null>(null)
   const detachedScene = useMemo(() => isDetachedTranscriptScene(), [])
 
-  const initialSpeakersRef = useRef<Speaker[] | null>(null)
-  if (!initialSpeakersRef.current) {
-    initialSpeakersRef.current = createInitialDemoSpeakers()
-  }
-
-  const [speakers, setSpeakers] = useState<Speaker[]>(() => initialSpeakersRef.current!)
-  const [segments, setSegments] = useState<CaptionSegment[]>(() =>
-    createSeededDemoSegments(initialSpeakersRef.current!),
-  )
+  // Start cleanly with wearer self speaker ONLY — zero fabricated demo speakers!
+  const [speakers, setSpeakers] = useState<Speaker[]>(() => [
+    createWearerSelfSpeaker(TRANSLATIONS['zh-CN'].selfName),
+  ])
+  const [segments, setSegments] = useState<CaptionSegment[]>([])
   const [livePartial, setLivePartial] = useState<CaptionSegment | null>(null)
 
   const [micActive, setMicActive] = useState(false)
-  const [micSimulated, setMicSimulated] = useState(false)
   const [micLevel, setMicLevel] = useState(0)
 
   const speakersRef = useRef<Speaker[]>(speakers)
@@ -94,17 +84,15 @@ export function App() {
   const bilingualRef = useRef<boolean>(config.bilingual)
   bilingualRef.current = config.bilingual
 
-  const simulatorRef = useRef<OfflineDemoSimulator | null>(null)
   const socketRef = useRef<HoloVoiceSocketClient | null>(null)
   const micHandleRef = useRef<MicStreamHandle | null>(null)
   const syncBridgeRef = useRef<SceneSyncBridge | null>(null)
-  const faceTrackerRef = useRef<SpatialMlFaceBoxTracker>(new SpatialMlFaceBoxTracker())
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const notify = useCallback((message: string) => {
     setToast(message)
     if (toastTimerRef.current !== null) clearTimeout(toastTimerRef.current)
-    toastTimerRef.current = setTimeout(() => setToast(null), 3200)
+    toastTimerRef.current = setTimeout(() => setToast(null), 3400)
   }, [])
 
   useEffect(() => {
@@ -115,49 +103,84 @@ export function App() {
     }
   }, [spatialReady])
 
-  const applyPartialSegment = useCallback((segment: CaptionSegment) => {
-    setLivePartial(segment)
-    setSpeakers((prev) =>
-      prev.map((spk) => ({
-        ...spk,
-        active: spk.id === segment.speakerId,
-        lastSpokeMs: spk.id === segment.speakerId ? segment.endMs : spk.lastSpokeMs,
-      })),
-    )
+  const upsertSpeakerFromSegment = useCallback((segment: CaptionSegment) => {
+    setSpeakers((prev) => {
+      const exists = prev.some((s) => s.id === segment.speakerId)
+      if (exists) {
+        return prev.map((spk) => ({
+          ...spk,
+          active: spk.id === segment.speakerId,
+          confidence: spk.id === segment.speakerId ? segment.confidence : spk.confidence,
+          lastSpokeMs: spk.id === segment.speakerId ? segment.endMs : spk.lastSpokeMs,
+          anchor:
+            spk.id === segment.speakerId && !spk.anchor.pinned && segment.anchor
+              ? segment.anchor
+              : spk.anchor,
+        }))
+      }
+      const seatIndex = prev.filter((s) => s.role !== 'self').length
+      const defaultSeat = RADIAL_SEAT_PRESETS[(seatIndex + 1) % RADIAL_SEAT_PRESETS.length]
+      const fallbackAnchor = radialSeatToAnchor(defaultSeat)
+      const created: Speaker = {
+        id: segment.speakerId,
+        name: segment.speakerName,
+        role: segment.isSelf ? 'self' : 'interlocutor',
+        colorHex: colorForSpeakerId(segment.speakerId, prev.length),
+        enrolled: false,
+        confidence: segment.confidence,
+        anchor: segment.anchor ?? { ...fallbackAnchor, pinned: false, source: 'daemon' },
+        active: true,
+        lastSpokeMs: segment.endMs,
+      }
+      return [...prev.map((spk) => ({ ...spk, active: false })), created]
+    })
   }, [])
 
-  const applyFinalSegment = useCallback((segment: CaptionSegment) => {
-    setLivePartial((prev) =>
-      prev && (prev.utteranceId === segment.utteranceId || prev.speakerId === segment.speakerId)
-        ? null
-        : prev,
-    )
-    setSegments((prev) => {
-      const idx = prev.findIndex(
-        (item) => item.id === segment.id || item.utteranceId === segment.utteranceId,
+  const applyPartialSegment = useCallback(
+    (segment: CaptionSegment) => {
+      setLivePartial(segment)
+      upsertSpeakerFromSegment(segment)
+    },
+    [upsertSpeakerFromSegment],
+  )
+
+  const applyFinalSegment = useCallback(
+    (segment: CaptionSegment) => {
+      setLivePartial((prev) =>
+        prev && (prev.utteranceId === segment.utteranceId || prev.speakerId === segment.speakerId)
+          ? null
+          : prev,
       )
-      if (idx >= 0) {
-        const copy = [...prev]
-        copy[idx] = segment
-        return copy
-      }
-      return [...prev.slice(-119), segment]
-    })
-    setSpeakers((prev) =>
-      prev.map((spk) => ({
-        ...spk,
-        active: spk.id === segment.speakerId,
-        confidence: spk.id === segment.speakerId ? segment.confidence : spk.confidence,
-        lastSpokeMs: spk.id === segment.speakerId ? segment.endMs : spk.lastSpokeMs,
-      })),
-    )
-  }, [])
+      setSegments((prev) => {
+        const idx = prev.findIndex(
+          (item) => item.id === segment.id || item.utteranceId === segment.utteranceId,
+        )
+        if (idx >= 0) {
+          const copy = [...prev]
+          copy[idx] = segment
+          return copy
+        }
+        return [...prev.slice(-239), segment]
+      })
+      upsertSpeakerFromSegment(segment)
+    },
+    [upsertSpeakerFromSegment],
+  )
 
   const handleServerEvent = useCallback(
     (event: ServerEvent) => {
       if (event.type === 'snapshot') {
-        if (event.speakers.length > 0) setSpeakers(event.speakers)
-        if (event.segments.length > 0) setSegments(event.segments)
+        if (event.speakers.length > 0) {
+          const hasSelf = event.speakers.some((s) => s.role === 'self')
+          setSpeakers(
+            hasSelf
+              ? event.speakers
+              : [createWearerSelfSpeaker(t.selfName), ...event.speakers],
+          )
+        }
+        if (event.segments.length > 0) {
+          setSegments(event.segments.filter((s) => s.isFinal))
+        }
         setLivePartial(null)
         return
       }
@@ -181,39 +204,64 @@ export function App() {
         notify(event.message)
       }
     },
-    [applyFinalSegment, applyPartialSegment, notify],
+    [applyFinalSegment, applyPartialSegment, notify, t.selfName],
   )
 
-  // Initialize Offline Demo Simulator (main scene only; detached transcript syncs via BroadcastChannel)
+  const connectToDaemon = useCallback(
+    async (targetConfig: HoloVoiceConfig) => {
+      setConnectionState('connecting')
+      try {
+        const health = await fetchDaemonHealth(targetConfig.daemonUrl, targetConfig.pairingToken)
+        setDaemonHealth(health)
+        if (!health.ok) {
+          setConnectionState('disconnected')
+          return false
+        }
+
+        if (!socketRef.current) {
+          socketRef.current = new HoloVoiceSocketClient({
+            onStateChange: (state) => {
+              setConnectionState(state)
+            },
+            onEvent: handleServerEvent,
+          })
+        }
+
+        socketRef.current.connect(
+          targetConfig.daemonUrl,
+          health.wsPath,
+          targetConfig.pairingToken,
+        )
+        await patchDaemonConfig(
+          targetConfig.daemonUrl,
+          {
+            provider: targetConfig.provider,
+            targetLang: targetConfig.targetLang,
+            bilingual: targetConfig.bilingual,
+            vadMode: targetConfig.vadMode,
+            sampleRateHz: targetConfig.sampleRateHz,
+          },
+          targetConfig.pairingToken,
+        ).catch(() => undefined)
+        return true
+      } catch {
+        setConnectionState('disconnected')
+        return false
+      }
+    },
+    [handleServerEvent],
+  )
+
+  // Attempt honest live daemon connection on boot (zero demo fallback if offline!)
   useEffect(() => {
     if (detachedScene) return
-    const sim = new OfflineDemoSimulator({
-      onPartial: applyPartialSegment,
-      onFinal: applyFinalSegment,
-      getSpeakerById: (id) => speakersRef.current.find((s) => s.id === id),
-    })
-    simulatorRef.current = sim
-    sim.start()
-
+    void connectToDaemon(DEFAULT_CONFIG)
     return () => {
-      sim.stop()
       socketRef.current?.disconnect()
       micHandleRef.current?.stop()
       if (toastTimerRef.current !== null) clearTimeout(toastTimerRef.current)
     }
-  }, [applyFinalSegment, applyPartialSegment, detachedScene])
-
-  // SpatialML FaceBox gentle EMA smoothing loop for unpinned interlocutors
-  useEffect(() => {
-    if (detachedScene || !faceTrackingActive) return
-    const timer = setInterval(() => {
-      setSpeakers((prev) => {
-        const observations = faceTrackerRef.current.observe(prev, Date.now())
-        return applyFaceObservationsToSpeakers(prev, observations)
-      })
-    }, 1800)
-    return () => clearInterval(timer)
-  }, [detachedScene, faceTrackingActive])
+  }, [connectToDaemon, detachedScene])
 
   // Multi-window BroadcastChannel sync between main WebSpatial scene and detached transcript scene
   useEffect(() => {
@@ -260,78 +308,22 @@ export function App() {
     })
   }, [config.bilingual, detachedScene, livePartial, segments, speakers])
 
-  // Start/stop simulator based on live connection state and demoRunning flag
-  useEffect(() => {
-    const sim = simulatorRef.current
-    if (!sim) return
-    if (connectionState === 'connected') {
-      sim.stop()
-      return
-    }
-    if (demoRunning) {
-      sim.start()
-    } else {
-      sim.stop()
-    }
-  }, [connectionState, demoRunning])
-
-  const connectToDaemon = useCallback(
-    async (targetConfig: HoloVoiceConfig) => {
+  const handleTestDaemon = useCallback(
+    async (daemonUrl: string, token?: string): Promise<DaemonHealth | null> => {
       try {
-        const health = await fetchDaemonHealth(targetConfig.daemonUrl)
+        const health = await fetchDaemonHealth(daemonUrl, token)
         setDaemonHealth(health)
-        if (!health.ok) {
-          setConnectionState('offline-demo')
-          return false
-        }
-
-        if (!socketRef.current) {
-          socketRef.current = new HoloVoiceSocketClient({
-            onStateChange: (state) => {
-              setConnectionState(state)
-            },
-            onEvent: handleServerEvent,
-          })
-        }
-
-        socketRef.current.connect(targetConfig.daemonUrl, health.wsPath)
-        await patchDaemonConfig(targetConfig.daemonUrl, {
-          provider: targetConfig.provider,
-          targetLang: targetConfig.targetLang,
-          bilingual: targetConfig.bilingual,
-          vadMode: targetConfig.vadMode,
-          sampleRateHz: targetConfig.sampleRateHz,
-        }).catch(() => undefined)
-        return true
+        return health
       } catch {
-        setConnectionState('offline-demo')
-        return false
+        return null
       }
     },
-    [handleServerEvent],
+    [],
   )
-
-  const handleTestDaemon = useCallback(async (daemonUrl: string): Promise<DaemonHealth | null> => {
-    try {
-      const health = await fetchDaemonHealth(daemonUrl)
-      setDaemonHealth(health)
-      return health
-    } catch {
-      return null
-    }
-  }, [])
 
   const handleSaveConfig = useCallback(
     async (nextConfig: HoloVoiceConfig) => {
       setConfig(nextConfig)
-      if (nextConfig.provider === 'demo') {
-        socketRef.current?.disconnect()
-        setConnectionState('offline-demo')
-        setDemoRunning(true)
-        notify('Switched to Built-in Multi-Speaker Demo')
-        return
-      }
-
       const ok = await connectToDaemon(nextConfig)
       if (ok) {
         socketRef.current?.selectProvider(
@@ -339,14 +331,12 @@ export function App() {
           nextConfig.targetLang,
           nextConfig.bilingual,
         )
-        notify(`Connected ${PROVIDER_SHORT_LABELS[nextConfig.provider]} via holovoice-daemon`)
+        notify(`${t.connected} · ${t.providerShort[nextConfig.provider]}`)
       } else {
-        notify(
-          `${PROVIDER_SHORT_LABELS[nextConfig.provider]} selected — start holovoice-daemon to stream live (Offline Demo continues)`,
-        )
+        notify(`${t.offline} · ${nextConfig.daemonUrl}`)
       }
     },
-    [connectToDaemon, notify],
+    [connectToDaemon, notify, t.connected, t.offline, t.providerShort],
   )
 
   const handleToggleMic = useCallback(async () => {
@@ -354,30 +344,32 @@ export function App() {
       micHandleRef.current.stop()
       micHandleRef.current = null
       setMicActive(false)
-      setMicSimulated(false)
       setMicLevel(0)
-      notify('Stopped browser microphone capture')
+      notify(t.modalStopMic)
       return
     }
 
-    const handle = await startAudioWorkletCapture({
-      targetSampleRate: config.sampleRateHz,
-      onChunk: (chunk) => {
-        setMicLevel(chunk.rms)
-        if (socketRef.current?.isOpen()) {
-          socketRef.current.sendPcmChunk(chunk.pcm16, chunk.pcmB64, chunk.sampleRateHz)
-        }
-      },
-    })
-    micHandleRef.current = handle
-    setMicActive(true)
-    setMicSimulated(handle.simulated)
-    notify(
-      handle.simulated
-        ? 'Mic active in synthetic PCM16 loopback mode'
-        : 'Streaming 16kHz PCM16 via AudioWorklet',
-    )
-  }, [config.sampleRateHz, notify])
+    try {
+      const handle = await startAudioWorkletCapture({
+        targetSampleRate: config.sampleRateHz,
+        onChunk: (chunk) => {
+          setMicLevel(chunk.rms)
+          if (socketRef.current?.isOpen()) {
+            socketRef.current.sendPcmChunk(chunk.pcm16, chunk.pcmB64, chunk.sampleRateHz)
+          }
+        },
+      })
+      micHandleRef.current = handle
+      setMicActive(true)
+      notify(t.micLive)
+    } catch (err) {
+      const code =
+        err instanceof MicrophoneUnavailableError ? err.code : 'UNKNOWN'
+      setMicActive(false)
+      setMicLevel(0)
+      notify(`${t.micErrorPrefix}${t.micErrors[code]}`)
+    }
+  }, [config.sampleRateHz, notify, t.micErrorPrefix, t.micErrors, t.micLive, t.modalStopMic])
 
   const handlePinAnchor = useCallback(
     (speakerId: string, anchor: SpatialAnchor) => {
@@ -386,21 +378,29 @@ export function App() {
       )
       if (socketRef.current?.isOpen()) {
         socketRef.current.sendSpeakerAnchor(speakerId, anchor)
-        void pinDaemonSpeakerAnchor(config.daemonUrl, speakerId, anchor).catch(() => undefined)
+        void pinDaemonSpeakerAnchor(
+          config.daemonUrl,
+          speakerId,
+          anchor,
+          config.pairingToken,
+        ).catch(() => undefined)
       }
     },
-    [config.daemonUrl],
+    [config.daemonUrl, config.pairingToken],
   )
 
-  const handleResetAnchor = useCallback(
+  const handleUnpinAnchor = useCallback(
     (speakerId: string) => {
-      const defaults = createInitialDemoSpeakers()
-      const baseline = defaults.find((s) => s.id === speakerId)
-      if (!baseline) return
-      handlePinAnchor(speakerId, baseline.anchor)
-      notify(`Unpinned ${baseline.name}'s subtitle card`)
+      const current = speakersRef.current.find((s) => s.id === speakerId)
+      if (!current) return
+      handlePinAnchor(speakerId, {
+        ...current.anchor,
+        pinned: false,
+        worldAnchorUuid: undefined,
+      })
+      notify(`${t.unpin} · ${current.name}`)
     },
-    [handlePinAnchor, notify],
+    [handlePinAnchor, notify, t.unpin],
   )
 
   const handleRenameSpeaker = useCallback(
@@ -421,70 +421,84 @@ export function App() {
       }
       if (socketRef.current?.isOpen()) {
         socketRef.current.sendSpeakerRename(speakerId, newName)
-        void renameDaemonSpeaker(config.daemonUrl, speakerId, newName).catch(() => undefined)
+        void renameDaemonSpeaker(
+          config.daemonUrl,
+          speakerId,
+          newName,
+          config.pairingToken,
+        ).catch(() => undefined)
       }
-      notify(`Renamed speaker to ${newName}`)
+      notify(`${t.rememberVoice} = ${newName}`)
     },
-    [config.daemonUrl, detachedScene, notify],
+    [config.daemonUrl, config.pairingToken, detachedScene, notify, t.rememberVoice],
   )
 
   const handleDetachTranscriptWindow = useCallback(() => {
     const opened = openDetachedTranscriptScene()
-    notify(
-      opened
-        ? 'Detached WebSpatial Transcript Window launched'
-        : 'Prepared WebSpatial Transcript scene (popup blocked by browser)',
-    )
-  }, [notify])
+    notify(opened ? t.feishuDetach : t.feishuTitle)
+  }, [notify, t.feishuDetach, t.feishuTitle])
 
   const handleCompleteEnrollment = useCallback(
     async (sample: {
       pcmB64: string
       sampleRateHz: number
       durationMs: number
-      usedRealMic: boolean
+      speechDurationMs: number
     }) => {
+      let enrolledSpeaker: Speaker | null = null
+      if (connectionState === 'connected') {
+        enrolledSpeaker = await enrollDaemonSpeaker(
+          config.daemonUrl,
+          {
+            speakerId: 'me',
+            name: speakersRef.current.find((s) => s.role === 'self')?.name ?? t.selfName,
+            durationMs: sample.durationMs,
+            pcmB64: sample.pcmB64,
+            sampleRateHz: sample.sampleRateHz,
+          },
+          config.pairingToken,
+        )
+      }
       setSpeakers((prev) =>
         prev.map((spk) =>
-          spk.role === 'self' ? { ...spk, enrolled: true, confidence: 0.98 } : spk,
+          spk.role === 'self'
+            ? {
+                ...spk,
+                enrolled: true,
+                confidence: enrolledSpeaker?.confidence ?? 0.96,
+              }
+            : spk,
         ),
       )
-      if (connectionState === 'connected') {
-        await enrollDaemonSpeaker(config.daemonUrl, {
-          speakerId: 'me',
-          name: speakersRef.current.find((s) => s.role === 'self')?.name ?? 'Me',
-          durationMs: sample.durationMs,
-          pcmB64: sample.pcmB64,
-          sampleRateHz: sample.sampleRateHz,
-        }).catch(() => undefined)
-      }
-      notify('Voiceprint enrolled for Me (98% match)')
+      notify(t.selfEnrolled)
     },
-    [config.daemonUrl, connectionState, notify],
+    [config.daemonUrl, config.pairingToken, connectionState, notify, t.selfEnrolled, t.selfName],
   )
 
   const handleResetVoiceprint = useCallback(() => {
     setSpeakers((prev) =>
       prev.map((spk) =>
-        spk.role === 'self' ? { ...spk, enrolled: false, confidence: 0.5 } : spk,
+        spk.role === 'self' ? { ...spk, enrolled: false, confidence: 0 } : spk,
       ),
     )
-    notify('Cleared local voiceprint enrollment')
-  }, [notify])
-
-  const handleStepDemo = useCallback(() => {
-    simulatorRef.current?.triggerNextFinal()
-  }, [])
+    notify(t.modalResetVoice)
+  }, [notify, t.modalResetVoice])
 
   const selfSpeaker = useMemo(
     () => speakers.find((s) => s.role === 'self'),
     [speakers],
   )
 
+  const computeTier = useMemo(
+    () => deriveComputeTier(config.provider, connectionState, daemonHealth),
+    [config.provider, connectionState, daemonHealth],
+  )
+
   if (detachedScene) {
     return (
       <div className="hv-shell" data-testid="holovoice-detached-transcript">
         <FeishuMode
+          t={t}
           speakers={speakers}
           segments={segments}
           livePartial={livePartial}
@@ -504,7 +518,6 @@ export function App() {
 
   return (
     <div className="hv-shell" data-testid="holovoice-app">
-      {/* Ambient spatial studio perspective backdrop (hidden when true XR passthrough active) */}
       {!spatialReady && (
         <div className="hv-ambient-room" aria-hidden="true">
           <div className="hv-ambient-horizon" />
@@ -512,10 +525,10 @@ export function App() {
         </div>
       )}
 
-      {/* Collapsed Leading Vertical Rail (<=3 display modes + provider trigger) */}
+      {/* Collapsed Leading Vertical Rail (strictly 3 primary views + settings) */}
       <nav
         className={`hv-rail hv-glass${railExpanded ? ' expanded' : ''}`}
-        aria-label="HoloVoice XR Display Modes"
+        aria-label={t.appName}
         data-testid="leading-rail"
         enable-xr
       >
@@ -524,10 +537,10 @@ export function App() {
           className="hv-rail-brand"
           onClick={() => setRailExpanded((prev) => !prev)}
           aria-expanded={railExpanded}
-          aria-label={railExpanded ? 'Collapse navigation rail' : 'Expand navigation rail'}
+          aria-label={railExpanded ? t.collapseRail : t.expandRail}
         >
           <BrandWaveIcon />
-          {railExpanded && <span className="hv-rail-label">HoloVoice XR</span>}
+          {railExpanded && <span className="hv-rail-label">{t.appName}</span>}
         </button>
 
         <div className="hv-rail-divider" />
@@ -537,11 +550,11 @@ export function App() {
           className={`hv-rail-btn${mode === 'spatial' ? ' active' : ''}`}
           onClick={() => setMode('spatial')}
           aria-current={mode === 'spatial' ? 'page' : undefined}
-          aria-label="Spatial Per-Speaker MR Mode"
+          aria-label={t.navSpatial}
           data-testid="rail-mode-spatial"
         >
           <SpatialModeIcon />
-          {railExpanded && <span className="hv-rail-label">Spatial MR</span>}
+          {railExpanded && <span className="hv-rail-label">{t.navSpatial}</span>}
         </button>
 
         <button
@@ -549,11 +562,11 @@ export function App() {
           className={`hv-rail-btn${mode === 'galgame' ? ' active' : ''}`}
           onClick={() => setMode('galgame')}
           aria-current={mode === 'galgame' ? 'page' : undefined}
-          aria-label="Galgame Visual-Novel MR Mode"
+          aria-label={t.navGalgame}
           data-testid="rail-mode-galgame"
         >
           <GalgameModeIcon />
-          {railExpanded && <span className="hv-rail-label">Galgame VN</span>}
+          {railExpanded && <span className="hv-rail-label">{t.navGalgame}</span>}
         </button>
 
         <button
@@ -561,11 +574,11 @@ export function App() {
           className={`hv-rail-btn${mode === 'feishu' ? ' active' : ''}`}
           onClick={() => setMode('feishu')}
           aria-current={mode === 'feishu' ? 'page' : undefined}
-          aria-label="Feishu Calm Transcript Mode"
+          aria-label={t.navFeishu}
           data-testid="rail-mode-feishu"
         >
           <FeishuModeIcon />
-          {railExpanded && <span className="hv-rail-label">Transcript</span>}
+          {railExpanded && <span className="hv-rail-label">{t.navFeishu}</span>}
         </button>
 
         <div className="hv-rail-divider" />
@@ -574,11 +587,11 @@ export function App() {
           type="button"
           className={`hv-rail-btn${providerModalOpen ? ' active' : ''}`}
           onClick={() => setProviderModalOpen(true)}
-          aria-label="Open Provider and Voiceprint Settings"
+          aria-label={t.navSettings}
           data-testid="rail-open-providers"
         >
           <SlidersIcon />
-          {railExpanded && <span className="hv-rail-label">Providers</span>}
+          {railExpanded && <span className="hv-rail-label">{t.navSettings}</span>}
         </button>
       </nav>
 
@@ -586,43 +599,41 @@ export function App() {
       <main className={`hv-stage-main${railExpanded ? ' rail-expanded' : ''}`}>
         {mode === 'spatial' && (
           <SpatialStage
+            t={t}
             speakers={speakers}
             segments={segments}
             livePartial={livePartial}
             bilingual={config.bilingual}
             spatialReady={spatialReady}
-            faceTrackingActive={faceTrackingActive}
+            connectionState={connectionState}
+            computeTier={computeTier}
+            anchoringMode={anchoringMode}
             headYawDeg={headYawDeg}
-            onHeadYawChange={setHeadYawDeg}
-            onToggleFaceTracking={() => {
-              setFaceTrackingActive((prev) => {
-                const next = !prev
-                notify(
-                  next
-                    ? 'SpatialML FaceBox EMA (α=0.15) enabled'
-                    : 'SpatialML FaceBox tracking paused (static anchors)',
-                )
-                return next
-              })
-            }}
+            daemonUrl={config.daemonUrl}
+            onAnchoringModeChange={setAnchoringMode}
+            onFocusSpeakerAzimuth={setHeadYawDeg}
             onPinAnchor={handlePinAnchor}
-            onResetAnchor={handleResetAnchor}
+            onUnpinAnchor={handleUnpinAnchor}
+            onRenameSpeaker={handleRenameSpeaker}
+            onConnectNow={() => void connectToDaemon(config)}
+            onOpenSettings={() => setProviderModalOpen(true)}
           />
         )}
 
         {mode === 'galgame' && (
           <GalgameMode
+            t={t}
             speakers={speakers}
             segments={segments}
             livePartial={livePartial}
             bilingual={config.bilingual}
-            onStepDemo={handleStepDemo}
             onNotify={notify}
           />
         )}
 
         {mode === 'feishu' && (
           <FeishuMode
+            t={t}
             speakers={speakers}
             segments={segments}
             livePartial={livePartial}
@@ -637,7 +648,7 @@ export function App() {
       {/* Single Compact Bottom Pill Ornament */}
       <footer
         className="hv-bottom-ornament hv-glass-elevated"
-        aria-label="Live Captions Controls"
+        aria-label={t.controlsAria}
         data-testid="bottom-ornament"
         enable-xr
       >
@@ -651,12 +662,12 @@ export function App() {
             className={`hv-status-dot${
               connectionState === 'connected'
                 ? ''
-                : connectionState === 'error'
+                : connectionState === 'connecting' || connectionState === 'reconnecting'
                   ? ' warn'
-                  : ' demo'
+                  : ' offline'
             }`}
           />
-          <span>{PROVIDER_SHORT_LABELS[config.provider]}</span>
+          <span>{t.providerShort[config.provider]}</span>
         </button>
 
         <button
@@ -671,7 +682,7 @@ export function App() {
           data-testid="ornament-bilingual-btn"
         >
           <TranslateIcon />
-          <span>{config.bilingual ? 'Bilingual' : 'Mono'}</span>
+          <span>{config.bilingual ? t.bilingualOn : t.bilingualOff}</span>
         </button>
 
         <button
@@ -682,34 +693,39 @@ export function App() {
         >
           {micActive && <span className="hv-status-dot live-mic" />}
           <MicIcon />
-          <span>{micActive ? 'Mic Live' : 'Mic'}</span>
+          <span>{micActive ? t.micLive : t.micStart}</span>
         </button>
 
         <button
           type="button"
-          className="hv-pill-btn primary"
-          onClick={() => {
-            if (connectionState === 'connected') {
-              handleStepDemo()
-            } else {
-              setDemoRunning((prev) => !prev)
-            }
-          }}
-          data-testid="ornament-playback-btn"
+          className="hv-pill-btn"
+          onClick={() => setLocale((prev) => (prev === 'zh-CN' ? 'en' : 'zh-CN'))}
+          data-testid="ornament-lang-btn"
         >
-          {connectionState === 'connected' ? 'Sync' : demoRunning ? 'Pause Demo' : 'Resume Demo'}
+          {t.langToggle}
         </button>
+
+        {connectionState !== 'connected' && (
+          <button
+            type="button"
+            className="hv-pill-btn primary"
+            onClick={() => void connectToDaemon(config)}
+            data-testid="ornament-reconnect-btn"
+          >
+            {connectionState === 'connecting' ? t.connecting : t.reconnect}
+          </button>
+        )}
       </footer>
 
-      {/* Provider & 3s Voiceprint Modal */}
       <ProviderModal
         open={providerModalOpen}
+        t={t}
+        locale={locale}
         config={config}
         connectionState={connectionState}
         daemonHealth={daemonHealth}
         selfSpeaker={selfSpeaker}
         micActive={micActive}
-        micSimulated={micSimulated}
         micLevel={micLevel}
         onClose={() => setProviderModalOpen(false)}
         onSaveConfig={handleSaveConfig}
@@ -719,7 +735,6 @@ export function App() {
         onResetVoiceprint={handleResetVoiceprint}
       />
 
-      {/* Calm Transient Toast */}
       {toast && (
         <div className="hv-toast hv-glass-elevated" role="status" aria-live="polite">
           {toast}
