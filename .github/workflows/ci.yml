@@ -69,10 +69,14 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-      - uses: android-actions/setup-android@v3
+      - name: Accept Android SDK licenses and ensure API 35 build-tools
+        run: |
+          SDKMGR="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n1)"
+          yes | "$SDKMGR" --licenses >/dev/null || true
+          "$SDKMGR" "platforms;android-35" "build-tools;35.0.0"
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-root-directory: android
+          gradle-home-cache-cleanup: true
       - name: Cache sherpa-onnx v2.0.3 static AAR
         id: cache-aar
         uses: actions/cache@v4
