@@ -1,15 +1,26 @@
 package dev.holovoice.xr.ui
 
+import android.app.UiModeManager
+import android.os.Build
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
@@ -44,20 +55,19 @@ object HoloVoiceTokens {
     val PillCorner = 999.dp
 
     // Surfaces retain enough white to keep captions readable against a changing room.
-    val Window = Color(0xFAF9FAFB)
-    val GlassSurface = Color(0xEDFFFFFF)
-    val GlassSurfaceElevated = Color(0xF7FFFFFF)
-    val GlassModalSurface = Color(0xFFFCFCFD)
+    val Window = Color(0xCDE9EFF1)
+    val GlassSurface = Color(0xD9F5F8F9)
+    val GlassSurfaceElevated = Color(0xF2F9FBFC)
+    val GlassModalSurface = Color(0xF4F8FAFA)
     val GlassSurfaceSubtle = Color(0xF2F6F7F8)
-    val SlateGlassChip = Color(0xFFEFF1F2)
+    val SlateGlassChip = Color(0xA9DCE4E8)
     val ChipTextLight = Color(0xFF343B42)
     val InputFieldContainer = Color(0xFFF2F4F5)
     val InputPlaceholder = Color(0xFF59646D)
     val PrimaryCtaContainer = Color(0xFF24323B)
     val PrimaryCtaContent = Color.White
     val GlassGalgameArc = Color(0xEBEFF1F3)
-    val GlassBorder = Color(0x262B3740)
-    val GlassBorderActive = Color(0x66495761)
+    val Separator = Color(0xB9DFE5E8)
 
     val SelfSky = Color(0xFF30566B)
     val SelfSkyContainer = Color(0xFFE6ECEF)
@@ -127,9 +137,14 @@ object HoloVoiceTokens {
                 else -> fallback
             }
         }.getOrDefault(fallback).copy(alpha = 1f)
-        // Legacy speaker profiles may carry pastel colors selected for dark panels.
-        return if (color.luminance() <= 0.16f) color
-        else Color(color.red * 0.44f, color.green * 0.44f, color.blue * 0.44f)
+        // Preserve the speaker's hue while keeping their name legible on the light caption surface.
+        val luminance = color.luminance()
+        val maxLuminance = 0.16f
+        if (luminance <= maxLuminance) return color
+        val linear = color.convert(ColorSpaces.LinearSrgb)
+        val scale = maxLuminance / luminance
+        return linear.copy(red = linear.red * scale, green = linear.green * scale, blue = linear.blue * scale)
+            .convert(ColorSpaces.Srgb)
     }
 
     fun tierAccentColor(tier: ComputeTier): Color = when (tier) {
@@ -153,6 +168,41 @@ object HoloVoiceTokens {
         ComputeTier.PHONE_COMPANION -> R.string.tier_phone_companion
         ComputeTier.CLOUD_REALTIME -> R.string.tier_cloud_realtime
     }
+}
+
+@Composable
+internal fun highContrastControls(): Boolean {
+    if (Build.VERSION.SDK_INT < 34) return false
+    val context = LocalContext.current
+    val manager = remember(context) { context.getSystemService(UiModeManager::class.java) } ?: return false
+    val contrast = remember(manager) { mutableStateOf(manager.contrast) }
+    DisposableEffect(manager) {
+        val listener = UiModeManager.ContrastChangeListener { contrast.value = it }
+        manager.addContrastChangeListener(context.mainExecutor, listener)
+        onDispose { manager.removeContrastChangeListener(listener) }
+    }
+    return contrast.value >= 0.5f
+}
+
+// The window compositor supplies the backdrop. The fill and rim share a fixed upper-left light.
+private val surfaceLight = Brush.linearGradient(
+    0f to Color.White.copy(alpha = 0.46f),
+    0.42f to Color.White.copy(alpha = 0.13f),
+    0.78f to Color.Transparent,
+    1f to Color(0x0F9EBCC6),
+)
+private val surfaceRim = Brush.linearGradient(
+    0f to Color.White.copy(alpha = 0.92f),
+    0.29f to Color.White.copy(alpha = 0.36f),
+    0.65f to Color.Transparent,
+    1f to Color.White.copy(alpha = 0.30f),
+)
+
+internal fun Modifier.spatialGlass(shape: Shape, base: Color, lift: Dp = 0.dp): Modifier {
+    val surface = if (lift > 0.dp) shadow(
+        lift, shape, clip = false, ambientColor = Color(0x27445F6B), spotColor = Color(0x35415D69),
+    ) else this
+    return surface.clip(shape).background(base).background(surfaceLight).border(1.dp, surfaceRim, shape)
 }
 
 /**
@@ -207,7 +257,7 @@ fun HoloVoiceTextField(
         onValueChange = onValueChange,
         modifier = modifier
             .heightIn(min = HoloVoiceTokens.HitMin)
-            .border(1.dp, HoloVoiceTokens.GlassBorderActive.copy(alpha = 0.50f), fieldShape),
+            .spatialGlass(fieldShape, HoloVoiceTokens.InputFieldContainer),
         placeholder = placeholderText?.let { label ->
             {
                 Text(
@@ -224,7 +274,7 @@ fun HoloVoiceTextField(
         cornerRadius = HoloVoiceTokens.ChipCorner,
         colors = TextFieldDefaults.textFieldColors(
             textColor = HoloVoiceTokens.TextPrimary,
-            backgroundColor = HoloVoiceTokens.InputFieldContainer,
+            backgroundColor = Color.Transparent,
             focusedColor = HoloVoiceTokens.SelfSky,
             placeholderColor = HoloVoiceTokens.InputPlaceholder,
             errorColor = HoloVoiceTokens.DangerRose,

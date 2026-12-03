@@ -35,7 +35,6 @@ interface SpatialStageProps {
   computeTier: ComputeTier
   anchoringMode: AnchoringMode
   headYawDeg: number
-  daemonUrl: string
   onAnchoringModeChange: (mode: AnchoringMode) => void
   onFocusSpeakerAzimuth: (azimuthDeg: number) => void
   onPinAnchor: (speakerId: string, anchor: SpatialAnchor) => void
@@ -68,7 +67,6 @@ export function SpatialStage({
   computeTier,
   anchoringMode,
   headYawDeg,
-  daemonUrl,
   onAnchoringModeChange,
   onFocusSpeakerAzimuth,
   onPinAnchor,
@@ -238,36 +236,38 @@ export function SpatialStage({
       )}
 
       {/* Multi-Mode 3D Anchoring Selector + Live Compute Tier Pill (ZERO manual yaw simulation buttons!) */}
-      <div className="hv-compass-bar hv-glass" enable-xr data-testid="anchoring-mode-bar">
-        <span className="hv-tier-pill" data-testid="compute-tier-pill">
-          <span
-            className={`hv-status-dot${
-              connectionState === 'connected'
-                ? ''
-                : connectionState === 'connecting' || connectionState === 'reconnecting'
-                  ? ' warn'
-                  : ' offline'
-            }`}
-          />
-          <span>{t.computeTier[computeTier]}</span>
-        </span>
+      {hasLiveInterlocutors && (
+        <div className="hv-compass-bar hv-glass" enable-xr data-testid="anchoring-mode-bar">
+          <span className="hv-tier-pill" data-testid="compute-tier-pill">
+            <span
+              className={`hv-status-dot${
+                connectionState === 'connected'
+                  ? ''
+                  : connectionState === 'connecting' || connectionState === 'reconnecting'
+                    ? ' warn'
+                    : ' offline'
+              }`}
+            />
+            <span>{t.computeTier[computeTier]}</span>
+          </span>
 
-        <div className="hv-mode-pill-group" role="tablist" aria-label={t.anchoringModeAria}>
-          {ANCHORING_MODES.map((m) => (
-            <button
-              key={m}
-              type="button"
-              role="tab"
-              aria-selected={anchoringMode === m}
-              className={`hv-compass-btn${anchoringMode === m ? ' active' : ''}`}
-              onClick={() => onAnchoringModeChange(m)}
-              data-testid={`anchor-mode-${m}`}
-            >
-              {t.anchoringModes[m]}
-            </button>
-          ))}
+          <div className="hv-mode-pill-group" role="tablist" aria-label={t.anchoringModeAria}>
+            {ANCHORING_MODES.map((m) => (
+              <button
+                key={m}
+                type="button"
+                role="tab"
+                aria-selected={anchoringMode === m}
+                className={`hv-compass-btn${anchoringMode === m ? ' active' : ''}`}
+                onClick={() => onAnchoringModeChange(m)}
+                data-testid={`anchor-mode-${m}`}
+              >
+                {t.anchoringModes[m]}
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Radial Seat Map Quick Assignment Panel (10 / 12 / 2 o'clock + 9 / 3 o'clock) */}
       {anchoringMode === 'radial_seat' && hasLiveInterlocutors && (
@@ -318,28 +318,31 @@ export function SpatialStage({
           {connectionState !== 'connected' ? (
             <div className="hv-setup-card hv-glass-elevated" data-testid="daemon-setup-guide" enable-xr>
               <div className="hv-setup-header">
-                <span className="hv-tier-pill">
+                <span className="hv-tier-pill" data-testid="compute-tier-pill">
                   <span className="hv-status-dot offline" />
-                  <span>{t.offline} · {daemonUrl}</span>
+                  <span>{t.computeTier[computeTier]} · {t.offline}</span>
                 </span>
                 <h1 className="hv-setup-title">{t.setupTitle}</h1>
                 <p className="hv-setup-subtitle">{t.setupSubtitle}</p>
               </div>
 
-              <div className="hv-setup-steps">
-                <div className="hv-setup-step">
-                  <div className="hv-setup-step-title">{t.setupStep1Title}</div>
-                  <code className="hv-setup-code">{t.setupStep1Cmd}</code>
+              <details className="hv-setup-details">
+                <summary>{t.setupInstructions}</summary>
+                <div className="hv-setup-steps">
+                  <div className="hv-setup-step">
+                    <div className="hv-setup-step-title">{t.setupStep1Title}</div>
+                    <code className="hv-setup-code">{t.setupStep1Cmd}</code>
+                  </div>
+                  <div className="hv-setup-step">
+                    <div className="hv-setup-step-title">{t.setupStep2Title}</div>
+                    <p className="hv-setup-step-desc">{t.setupStep2Desc}</p>
+                  </div>
+                  <div className="hv-setup-step">
+                    <div className="hv-setup-step-title">{t.setupStep3Title}</div>
+                    <p className="hv-setup-step-desc">{t.setupStep3Desc}</p>
+                  </div>
                 </div>
-                <div className="hv-setup-step">
-                  <div className="hv-setup-step-title">{t.setupStep2Title}</div>
-                  <p className="hv-setup-step-desc">{t.setupStep2Desc}</p>
-                </div>
-                <div className="hv-setup-step">
-                  <div className="hv-setup-step-title">{t.setupStep3Title}</div>
-                  <p className="hv-setup-step-desc">{t.setupStep3Desc}</p>
-                </div>
-              </div>
+              </details>
 
               <div className="hv-setup-actions">
                 <button
@@ -595,7 +598,7 @@ export function SpatialStage({
       )}
 
       {/* Subtle Wearer ("ME") Docked Lower-Peripheral Pill */}
-      {selfSpeaker && (
+      {selfSpeaker && selfCaption && (
         <aside
           className="hv-self-dock hv-glass"
           aria-label={t.selfDockRole}
@@ -618,8 +621,8 @@ export function SpatialStage({
                 : t.selfNotEnrolled}
             </span>
           </div>
-          <p className={`hv-self-dock-text${selfCaption && !selfCaption.isFinal ? ' partial' : ''}`}>
-            {selfCaption ? selfCaption.text : t.selfWaiting}
+          <p className={`hv-self-dock-text${!selfCaption.isFinal ? ' partial' : ''}`}>
+            {selfCaption.text}
           </p>
           {bilingual && selfCaption?.translation && (
             <p className="hv-self-dock-sub">{selfCaption.translation}</p>

@@ -3,14 +3,14 @@ package dev.holovoice.xr.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,7 +36,6 @@ import androidx.compose.ui.BiasAbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -44,6 +43,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextAlign
@@ -54,6 +54,7 @@ import com.pico.spatial.ui.design.ButtonDefaults
 import com.pico.spatial.ui.design.Text
 import dev.holovoice.xr.R
 import dev.holovoice.xr.model.CaptionSegment
+import dev.holovoice.xr.model.ComputeTier
 import dev.holovoice.xr.model.ConnectionStatus
 import dev.holovoice.xr.model.FovVisibility
 import dev.holovoice.xr.model.SpeakerProfile
@@ -134,7 +135,7 @@ fun SpatialMrCaptionsView(
     ) {
         var editingPlacement by remember { mutableStateOf(false) }
         if (interlocutors.isNotEmpty()) {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 CaptionButton(R.string.caption_placement, { editingPlacement = !editingPlacement })
                 if (editingPlacement) {
@@ -142,8 +143,10 @@ fun SpatialMrCaptionsView(
                         AnchoringMode.GAZE_PIN to R.string.anchor_mode_gaze,
                         AnchoringMode.RADIAL_SEAT_MAP to R.string.anchor_mode_seat,
                         AnchoringMode.PERIPHERAL_HUD to R.string.anchor_mode_hud).forEach { (mode, label) ->
-                        CaptionButton(label, { onSelectAnchoringMode(mode); editingPlacement = false },
-                            primary = mode == anchoringMode)
+                        CaptionButton(label, {
+                            onSelectAnchoringMode(mode)
+                            editingPlacement = mode == AnchoringMode.RADIAL_SEAT_MAP
+                        }, primary = mode == anchoringMode, isSelected = mode == anchoringMode)
                     }
                 } else if (anchoringMode == AnchoringMode.AUTO_FACE_STAGE) {
                     val label = when {
@@ -165,9 +168,7 @@ fun SpatialMrCaptionsView(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(HoloVoiceTokens.InnerCorner))
-                    .background(HoloVoiceTokens.GlassSurfaceElevated)
-                    .border(1.dp, HoloVoiceTokens.GlassBorderActive, RoundedCornerShape(HoloVoiceTokens.InnerCorner))
+                    .spatialGlass(RoundedCornerShape(HoloVoiceTokens.InnerCorner), HoloVoiceTokens.GlassSurfaceElevated, 3.dp)
                     .padding(horizontal = 18.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin),
             ) {
@@ -190,7 +191,7 @@ fun SpatialMrCaptionsView(
                 }
 
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin),
                 ) {
@@ -199,7 +200,10 @@ fun SpatialMrCaptionsView(
                         val accent = HoloVoiceTokens.parseSpeakerColor(spk.colorHex)
                         Button(
                             onClick = { selectedSeatSpeakerId = spk.id },
-                            modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
+                            modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin)
+                                .spatialGlass(RoundedCornerShape(HoloVoiceTokens.PillCorner),
+                                    if (picked) HoloVoiceTokens.SelfSkyContainer else HoloVoiceTokens.GlassSurface)
+                                .semantics { selected = picked },
                             size = ButtonDefaults.Small,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = if (picked) accent.copy(alpha = 0.28f) else HoloVoiceTokens.SlateGlassChip,
@@ -227,10 +231,13 @@ fun SpatialMrCaptionsView(
                                     onAssignRadialSeat(activeSeatSpeaker.id, preset)
                                     haptics.confirmAction()
                                 },
-                                modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
+                                modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin)
+                                    .spatialGlass(RoundedCornerShape(HoloVoiceTokens.PillCorner),
+                                        if (isCurrent) HoloVoiceTokens.SelfSkyContainer else HoloVoiceTokens.GlassSurface)
+                                    .semantics { selected = isCurrent },
                                 size = ButtonDefaults.Small,
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (isCurrent) HoloVoiceTokens.SelfSkyContainer else HoloVoiceTokens.SlateGlassChip,
+                                    containerColor = Color.Transparent,
                                     contentColor = if (isCurrent) HoloVoiceTokens.SelfSky else HoloVoiceTokens.ChipTextLight,
                                 ),
                             ) {
@@ -318,13 +325,16 @@ fun SpatialMrCaptionsView(
         }
 
         // Subtle Wearer ("ME") Lower-Peripheral Dock with smooth damped RMS meter
-        if (state.latestCaptionForSpeaker(state.selfSpeaker.id) != null) SelfDockedCompactPill(
-            selfSpeaker = state.selfSpeaker,
-            caption = state.latestCaptionForSpeaker(state.selfSpeaker.id),
-            bilingualEnabled = state.providerConfig.bilingualEnabled,
-            micRms = state.micRmsLevel,
-            vadActive = state.vadActive,
-        )
+        state.latestCaptionForSpeaker(state.selfSpeaker.id)?.let { caption ->
+            val localInput = state.micStreaming && state.activeComputeTier != ComputeTier.PHONE_COMPANION
+            SelfDockedCompactPill(
+                selfSpeaker = state.selfSpeaker,
+                caption = caption,
+                bilingualEnabled = state.providerConfig.bilingualEnabled,
+                micRms = state.micRmsLevel.takeIf { localInput },
+                vadActive = localInput && state.vadActive,
+            )
+        }
     }
 }
 
@@ -336,7 +346,7 @@ private fun CaptionWelcome(
     onRefreshModels: () -> Unit,
     isFullStage: Boolean,
 ) {
-    val offline = state.activeComputeTier == dev.holovoice.xr.model.ComputeTier.ON_DEVICE_OFFLINE
+    val offline = state.activeComputeTier == ComputeTier.ON_DEVICE_OFFLINE
     val missing = offline && !state.modelStatus.ready && !state.loadingModels
     val failed = state.connectionStatus == ConnectionStatus.ERROR
     val active = state.micStreaming || (state.sessionRequested && state.phoneAudioReceived)
@@ -344,13 +354,12 @@ private fun CaptionWelcome(
         missing -> R.string.spatial_models_missing_title
         failed -> R.string.status_error
         active -> R.string.spatial_waiting_title
-        state.sessionRequested && state.activeComputeTier == dev.holovoice.xr.model.ComputeTier.PHONE_COMPANION -> R.string.caption_wait_phone
+        state.sessionRequested && state.activeComputeTier == ComputeTier.PHONE_COMPANION -> R.string.caption_wait_phone
         state.sessionRequested -> R.string.caption_starting
         else -> R.string.spatial_mr_title
     }
-    val detail = when {
+    val detail = captionFeedback(state) ?: when {
         missing -> stringResource(R.string.spatial_models_missing_hint)
-        failed -> state.statusBanner ?: stringResource(R.string.caption_retry_hint)
         active -> stringResource(R.string.spatial_waiting_subtitle)
         state.sessionRequested -> captureSourceLabel(state)
         else -> stringResource(R.string.caption_start_hint)
@@ -366,9 +375,7 @@ private fun CaptionWelcome(
     ) {
         Box(
             modifier = Modifier.size(80.dp)
-                .shadow(2.dp, tile)
-                .background(if (active) HoloVoiceTokens.LiveEmeraldContainer else HoloVoiceTokens.GlassSurfaceElevated, tile)
-                .border(1.dp, HoloVoiceTokens.GlassBorder, tile),
+                .spatialGlass(tile, if (active) HoloVoiceTokens.LiveEmeraldContainer else HoloVoiceTokens.GlassSurface, 5.dp),
             contentAlignment = Alignment.Center,
         ) {
             SpatialGlyph(
@@ -442,16 +449,6 @@ private fun SpeakerAnchorCaptionCard(
 ) {
     val accent = HoloVoiceTokens.parseSpeakerColor(speaker.colorHex)
     val isLive = speaker.active || (caption != null && !caption.isFinal)
-    val borderColor by animateColorAsState(
-        targetValue = if (isLive) accent.copy(alpha = 0.90f) else HoloVoiceTokens.GlassBorder,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessLow),
-        label = "cardBorder",
-    )
-    val borderWidth by animateDpAsState(
-        targetValue = if (isLive) 2.dp else 1.dp,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessLow),
-        label = "cardBorderW",
-    )
     val direction = projection?.let {
         when {
             it.relativeAzimuthDeg < -12f -> R.string.caption_direction_left
@@ -467,9 +464,8 @@ private fun SpeakerAnchorCaptionCard(
     Column(
         modifier = modifier
             .widthIn(min = 300.dp, max = 460.dp)
-            .clip(RoundedCornerShape(HoloVoiceTokens.InnerCorner))
-            .background(if (isLive) HoloVoiceTokens.GlassSurfaceElevated else HoloVoiceTokens.GlassSurfaceSubtle)
-            .border(width = borderWidth, color = borderColor, shape = RoundedCornerShape(HoloVoiceTokens.InnerCorner))
+            .spatialGlass(RoundedCornerShape(HoloVoiceTokens.InnerCorner),
+                if (isLive) HoloVoiceTokens.GlassSurfaceElevated else HoloVoiceTokens.GlassSurfaceSubtle)
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin),
     ) {
@@ -648,13 +644,13 @@ private fun PeripheralEdgeChevron(
 @Composable
 private fun SelfDockedCompactPill(
     selfSpeaker: SpeakerProfile,
-    caption: CaptionSegment?,
+    caption: CaptionSegment,
     bilingualEnabled: Boolean,
-    micRms: Float,
+    micRms: Float?,
     vadActive: Boolean,
 ) {
     val smoothRms by animateFloatAsState(
-        targetValue = micRms.coerceIn(0f, 1f),
+        targetValue = (micRms ?: 0f).coerceIn(0f, 1f),
         animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
         label = "selfRms",
     )
@@ -666,9 +662,7 @@ private fun SelfDockedCompactPill(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(HoloVoiceTokens.InnerCorner))
-            .background(HoloVoiceTokens.SelfSkyContainer)
-            .border(1.dp, HoloVoiceTokens.SelfSky.copy(alpha = 0.55f), RoundedCornerShape(HoloVoiceTokens.InnerCorner))
+            .spatialGlass(RoundedCornerShape(HoloVoiceTokens.InnerCorner), HoloVoiceTokens.SelfSkyContainer)
             .padding(horizontal = 20.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin),
@@ -693,14 +687,14 @@ private fun SelfDockedCompactPill(
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = caption?.text ?: stringResource(R.string.spatial_self_waiting),
-                style = if (caption?.isFinal == false) HoloVoiceTokens.CaptionPartial else HoloVoiceTokens.TranslationBody,
+                text = caption.text,
+                style = if (caption.isFinal) HoloVoiceTokens.TranslationBody else HoloVoiceTokens.CaptionPartial,
                 color = HoloVoiceTokens.TextPrimary,
                 maxLines = 2,
             )
-            if (bilingualEnabled && !caption?.translation.isNullOrBlank()) {
+            if (bilingualEnabled && !caption.translation.isNullOrBlank()) {
                 Text(
-                    text = caption?.translation.orEmpty(),
+                    text = caption.translation,
                     style = HoloVoiceTokens.MetadataLabel,
                     color = HoloVoiceTokens.TextSecondary,
                     maxLines = 1,
@@ -709,7 +703,7 @@ private fun SelfDockedCompactPill(
         }
 
         // Compact smooth live microphone energy bar
-        Box(
+        if (micRms != null) Box(
             modifier = Modifier
                 .width(72.dp)
                 .height(10.dp)

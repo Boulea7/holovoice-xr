@@ -1,15 +1,20 @@
 package dev.holovoice.xr.platform
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
+import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.pico.spatial.ui.platform.stub.SpatialLaunchActivity
+import dev.holovoice.xr.R
 import dev.holovoice.xr.hooks.HoloVoiceOsHooks
 import dev.holovoice.xr.model.DisplayMode
 import dev.holovoice.xr.spatial.SpatialAnchoringCoordinator
@@ -69,8 +74,11 @@ class LaunchActivity : SpatialLaunchActivity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQ_RUNTIME_PERMISSIONS) {
             reportCurrentPermissions()
-            if (permissions.contains(Manifest.permission.RECORD_AUDIO)) {
+            if (permissions.isEmpty() || Manifest.permission.RECORD_AUDIO in permissions) {
                 HoloVoiceController.shared.onMicrophonePermissionResult(isGranted(Manifest.permission.RECORD_AUDIO))
+            }
+            if (grantResults.isEmpty() || grantResults.any { it != PackageManager.PERMISSION_GRANTED }) {
+                Toast.makeText(this, R.string.perm_access_disabled_hint, Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -143,19 +151,21 @@ class LaunchActivity : SpatialLaunchActivity() {
         fun requestAllCorePermissions(): Boolean =
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA))
 
-        private fun requestPermissions(permissions: Array<String>): Boolean {
-            val activity = activeActivityRef.get() ?: return false
-            if (activity.isFinishing || activity.isDestroyed) return false
-            val permission = permissions.singleOrNull()
-            val prompts = activity.getSharedPreferences("permission_prompts", MODE_PRIVATE)
-            if (permission != null && prompts.getBoolean(permission, false) &&
-                !activity.isGranted(permission) && !ActivityCompat.shouldShowRequestPermissionRationale(activity, permission)
-            ) {
-                activity.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                    android.net.Uri.fromParts("package", activity.packageName, null)))
-                return true
+        fun openAppSettings() {
+            val activity = foregroundActivity() ?: return
+            val details = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", activity.packageName, null))
+            try {
+                activity.startActivity(details)
+            } catch (_: ActivityNotFoundException) {
+                activity.startActivity(Intent(Settings.ACTION_SETTINGS))
             }
-            if (permission != null) prompts.edit().putBoolean(permission, true).apply()
+        }
+
+        private fun foregroundActivity(): LaunchActivity? =
+            activeActivityRef.get()?.takeUnless { it.isFinishing || it.isDestroyed }
+
+        private fun requestPermissions(permissions: Array<String>): Boolean {
+            val activity = foregroundActivity() ?: return false
             ActivityCompat.requestPermissions(activity, permissions, REQ_RUNTIME_PERMISSIONS)
             return true
         }

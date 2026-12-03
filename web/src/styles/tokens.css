@@ -6,7 +6,7 @@
  * - >=17px Medium+ calm body typography, >=14px metadata, concentric radii
  */
 :root {
-  color-scheme: dark;
+  color-scheme: light;
   --xr-background-material: transparent;
 
   /* Ergonomic spatial geometry */
@@ -21,35 +21,31 @@
   --sp-radius-chip: 14px;
   --sp-radius-pill: 999px;
 
-  /* Cloud Crystal single-layer translucent glass surfaces */
-  --sp-glass-bg: rgba(18, 25, 40, 0.56);
-  --sp-glass-bg-elevated: rgba(24, 34, 54, 0.68);
-  --sp-glass-bg-subtle: rgba(255, 255, 255, 0.065);
-  --sp-glass-bg-hover: rgba(255, 255, 255, 0.11);
-  --sp-glass-border: rgba(215, 232, 255, 0.16);
-  --sp-glass-border-strong: rgba(215, 232, 255, 0.28);
-  --sp-glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.2);
-  --sp-glass-shadow: 0 22px 54px rgba(4, 8, 18, 0.42), 0 4px 16px rgba(4, 8, 18, 0.24);
-  --sp-glass-blur: blur(28px) saturate(150%);
+  /* A single light source on the upper left. Text surfaces stay more opaque than controls. */
+  --sp-glass-bg: rgba(244, 248, 248, 0.84);
+  --sp-glass-bg-elevated: rgba(249, 251, 251, 0.94);
+  --sp-glass-bg-subtle: rgba(217, 229, 228, 0.52);
+  --sp-glass-bg-hover: rgba(255, 255, 255, 0.82);
+  --sp-glass-border: rgba(255, 255, 255, 0.15);
+  --sp-glass-border-strong: rgba(255, 255, 255, 0.30);
+  --sp-glass-light: linear-gradient(145deg, rgba(255,255,255,.73), rgba(255,255,255,.16) 42%, transparent 78%);
+  --sp-glass-highlight: inset 1px 1px 0 rgba(255,255,255,.93), inset -1px -1px 0 rgba(255,255,255,.26);
+  --sp-glass-shadow: 0 10px 30px -15px rgba(47,71,76,.27);
+  --sp-glass-blur: blur(24px) saturate(112%);
 
-  /* High-contrast calm typography on glass */
-  --sp-text-primary: rgba(244, 248, 255, 0.96);
-  --sp-text-secondary: rgba(203, 217, 240, 0.82);
-  --sp-text-muted: rgba(164, 184, 214, 0.72);
-
-  /* Semantic accents */
-  --sp-accent: #56c2ff;
-  --sp-accent-fill: rgba(56, 189, 248, 0.24);
-  --sp-accent-solid: #2b8fd6;
-  --sp-success: #34d399;
-  --sp-warn: #fbbf24;
-  --sp-danger: #f87171;
-
-  /* Speaker dynamic palette */
-  --sp-spk-me: #38bdf8;
-  --sp-spk-1: #a78bfa;
-  --sp-spk-2: #34d399;
-  --sp-spk-3: #f472b6;
+  --sp-text-primary: #202a2e;
+  --sp-text-secondary: #43545b;
+  --sp-text-muted: #526268;
+  --sp-accent: #315f68;
+  --sp-accent-fill: rgba(202, 224, 224, .70);
+  --sp-accent-solid: #25373a;
+  --sp-success: #2c6652;
+  --sp-warn: #825e26;
+  --sp-danger: #8c4744;
+  --sp-spk-me: #315e74;
+  --sp-spk-1: #675075;
+  --sp-spk-2: #386456;
+  --sp-spk-3: #7b4e5d;
 
   /* Typography */
   --sp-font-sans:
@@ -84,11 +80,7 @@ body,
 
 /* 2D Desktop / Emulator MR passthrough ambient room fallback */
 body {
-  background:
-    radial-gradient(circle at 22% 18%, rgba(88, 128, 255, 0.2), transparent 44%),
-    radial-gradient(circle at 78% 22%, rgba(236, 108, 182, 0.14), transparent 42%),
-    radial-gradient(circle at 52% 86%, rgba(45, 212, 191, 0.13), transparent 48%),
-    linear-gradient(180deg, rgba(10, 15, 26, 0.96) 0%, rgba(13, 19, 34, 0.95) 54%, rgba(9, 14, 24, 0.98) 100%);
+  background: linear-gradient(133deg, #fbfbf7 0%, #e8efee 56%, #e2e9e9 100%);
 }
 
 /* When running inside true WebSpatial OS passthrough, keep outer canvas completely transparent */

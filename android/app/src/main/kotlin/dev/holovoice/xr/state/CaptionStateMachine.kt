@@ -705,7 +705,7 @@ class CaptionStateMachine(
     ): HoloVoiceUiState {
         val current = state.voiceprintModal
         if (current.stage != VoiceprintStage.RECORDING) return state
-        val samples = (current.waveformSamples + rms.coerceIn(0.02f, 1f)).takeLast(24)
+        val samples = (current.waveformSamples + rms.coerceIn(0f, 1f)).takeLast(24)
         return state.copy(
             voiceprintModal = current.copy(
                 elapsedMs = voicedDurationMs.coerceAtMost(current.targetVoicedDurationMs),
@@ -722,6 +722,8 @@ class CaptionStateMachine(
             voiceprintModal = state.voiceprintModal.copy(
                 stage = VoiceprintStage.IDLE,
                 vadActive = false,
+                currentRms = 0f,
+                waveformSamples = emptyList(),
                 errorMessage = message,
             ),
             statusBanner = message,

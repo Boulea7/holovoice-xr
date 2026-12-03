@@ -7,7 +7,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,7 +31,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.pico.spatial.ui.design.Button
@@ -110,13 +108,8 @@ fun GalgameNovelModeView(
                     val isActive = spk.id == activeSpeaker?.id
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(HoloVoiceTokens.PillCorner))
-                            .background(if (isActive) spColor.copy(alpha = 0.24f) else HoloVoiceTokens.GlassSurfaceSubtle)
-                            .border(
-                                width = if (isActive) 1.5.dp else 1.dp,
-                                color = if (isActive) spColor else HoloVoiceTokens.GlassBorder,
-                                shape = RoundedCornerShape(HoloVoiceTokens.PillCorner),
-                            )
+                            .spatialGlass(RoundedCornerShape(HoloVoiceTokens.PillCorner),
+                                if (isActive) HoloVoiceTokens.SelfSkyContainer else HoloVoiceTokens.GlassSurfaceSubtle)
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -197,9 +190,7 @@ fun GalgameNovelModeView(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .clip(RoundedCornerShape(HoloVoiceTokens.InnerCorner))
-                    .background(HoloVoiceTokens.GlassSurfaceElevated)
-                    .border(1.dp, HoloVoiceTokens.GlassBorder, RoundedCornerShape(HoloVoiceTokens.InnerCorner))
+                    .spatialGlass(RoundedCornerShape(HoloVoiceTokens.InnerCorner), HoloVoiceTokens.GlassSurfaceElevated)
                     .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin),
             ) {
@@ -278,20 +269,8 @@ fun GalgameNovelModeView(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp, bottomStart = 24.dp, bottomEnd = 24.dp))
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            crestColor.copy(alpha = 0.24f),
-                            HoloVoiceTokens.GlassGalgameArc,
-                        ),
-                    ),
-                )
-                .border(
-                    width = 1.5.dp,
-                    color = crestColor.copy(alpha = 0.72f),
-                    shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp, bottomStart = 24.dp, bottomEnd = 24.dp),
-                )
+                .spatialGlass(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp, bottomStart = 24.dp, bottomEnd = 24.dp),
+                    HoloVoiceTokens.GlassSurfaceElevated, 3.dp)
                 .padding(horizontal = 28.dp, vertical = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -303,8 +282,7 @@ fun GalgameNovelModeView(
                     modifier = Modifier
                         .size(44.dp)
                         .clip(CircleShape)
-                        .background(crestColor.copy(alpha = 0.28f))
-                        .border(2.dp, crestColor, CircleShape),
+                        .background(crestColor.copy(alpha = 0.16f)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(

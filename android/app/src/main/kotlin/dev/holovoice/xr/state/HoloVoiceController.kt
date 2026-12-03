@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import dev.holovoice.xr.asr.OnDeviceSpeechEngine
+import dev.holovoice.xr.audio.HeadsetMicrophone
 import dev.holovoice.xr.audio.HoloVoiceAudioService
 import dev.holovoice.xr.audio.PcmAudioStreamer
 import dev.holovoice.xr.audio.PcmReplayRingBuffer
@@ -87,8 +88,11 @@ class HoloVoiceController(
     private var voiceprintStore: VoiceprintStore? = null
     private var mdnsDiscovery: MdnsDaemonDiscovery? = null
     private var initialized = false
-    private var startAfterPermission = false
-    @Volatile private var enrollmentOwnsMic = false
+    private enum class MicrophoneAction { CAPTIONS, ENROLLMENT }
+    private var pendingMicAction: MicrophoneAction? = null
+    private val headsetMicrophone = HeadsetMicrophone()
+    @Volatile private var enrollmentGeneration = 0L
+    @Volatile private var daemonConnected = false
     @Volatile private var sessionGeneration = 0L
 
     // Tracks daemon-backed enrollment capture when on-device CAM++ isn't present
@@ -241,24 +245,32 @@ class HoloVoiceController(
     fun onPermissionsUpdated(micGranted: Boolean, cameraGranted: Boolean) {
         val wasMicGranted = _state.value.micPermissionGranted
         _state.update { machine.updatePermissions(it, micGranted, cameraGranted) }
-        if (!micGranted && wasMicGranted && _state.value.activeComputeTier != ComputeTier.PHONE_COMPANION) {
-            stopSession()
-        } else if (micGranted && !wasMicGranted && startAfterPermission) {
+        if (!micGranted && wasMicGranted) {
+            if (_state.value.voiceprintModal.stage == VoiceprintStage.RECORDING) {
+                failEnrollment(RuntimeStrings.enrollNeedsMicPermission())
+            }
+            if (_state.value.activeComputeTier != ComputeTier.PHONE_COMPANION) stopSession()
+        } else if (micGranted && !wasMicGranted && pendingMicAction != null) {
             onMicrophonePermissionResult(true)
         }
     }
 
     fun onMicrophonePermissionResult(granted: Boolean) {
-        if (!startAfterPermission) return
-        startAfterPermission = false
-        if (granted) startCaptions()
+        val action = pendingMicAction ?: return
+        pendingMicAction = null
+        when (action) {
+            MicrophoneAction.CAPTIONS -> if (granted) startCaptions()
+            MicrophoneAction.ENROLLMENT -> if (_state.value.voiceprintModal.open) {
+                if (granted) startVoiceprintEnrollment() else failEnrollment(RuntimeStrings.enrollNeedsMicPermission())
+            }
+        }
     }
 
     fun startCaptions(requestPermission: (() -> Boolean)? = null) {
         val cur = _state.value
         if (!cur.micPermissionGranted && cur.providerConfig.provider != ProviderKind.PHONE_COMPANION) {
-            startAfterPermission = true
-            if (requestPermission?.invoke() != true) startAfterPermission = false
+            pendingMicAction = MicrophoneAction.CAPTIONS
+            if (requestPermission?.invoke() != true) pendingMicAction = null
             return
         }
         _state.update { it.copy(sessionRequested = true, statusBanner = null) }
@@ -324,7 +336,7 @@ class HoloVoiceController(
             it.copy(
                 draftDaemonUrl = daemon.url,
                 draftProvider = ProviderKind.MAC_LAN_DAEMON,
-                draftPairingToken = it.draftPairingToken.takeIf { _ -> it.draftDaemonUrl == daemon.url }.orEmpty(),
+                draftPairingToken = it.draftPairingToken.takeIf { _ -> HoloVoiceDaemonClient.sameCredentialOrigin(it.draftDaemonUrl, daemon.url) }.orEmpty(),
                 draftPairingCode = "",
                 validationError = null,
             )
@@ -493,6 +505,7 @@ class HoloVoiceController(
             sourceRole = "wearer_mic",
             onConnected = {
                 if (generation != sessionGeneration || !_state.value.sessionRequested) return@connectWebSocket
+                daemonConnected = true
                 _state.update { it.copy(connectionStatus = ConnectionStatus.CONNECTED) }
                 // Replay buffered 1.0s PCM audio seamlessly into reconnected stream
                 val replay = pcmReplayRing.snapshotBytes()
@@ -510,6 +523,7 @@ class HoloVoiceController(
             },
             onDisconnected = { reason ->
                 if (generation == sessionGeneration && _state.value.sessionRequested) {
+                    daemonConnected = false
                     handleRemoteTierDisconnect(config, reason ?: RuntimeStrings.daemonUnreachable())
                 }
             },
@@ -660,77 +674,82 @@ class HoloVoiceController(
         }
     }
 
-    private fun startRealAudioCapture() {
-        val ctx = appContext ?: return
+    @Synchronized
+    private fun startRealAudioCapture(enrollmentOnly: Boolean = false) {
+        val capture = headsetMicrophone.acquire(enrollmentOnly) ?: return
+        val ctx = appContext
         val cur = _state.value
+
+        fun failed(error: PcmAudioStreamer.CaptureError, message: String) {
+            scope.launch {
+                if (headsetMicrophone.active !== capture) return@launch
+                if (_state.value.voiceprintModal.stage == VoiceprintStage.RECORDING) failEnrollment(message)
+                if (!capture.enrollmentOnly) {
+                    stopSession()
+                    _state.update {
+                        it.copy(
+                            connectionStatus = if (error == PcmAudioStreamer.CaptureError.PERMISSION_REQUIRED) {
+                                ConnectionStatus.PERMISSION_REQUIRED
+                            } else ConnectionStatus.ERROR,
+                            statusBanner = message,
+                        )
+                    }
+                }
+            }
+        }
+
+        if (ctx == null) {
+            failed(PcmAudioStreamer.CaptureError.CONTEXT_MISSING, RuntimeStrings.micContextUnavailable())
+            return
+        }
         if (!cur.micPermissionGranted) {
-            _state.update { it.copy(connectionStatus = ConnectionStatus.PERMISSION_REQUIRED, micStreaming = false) }
+            failed(PcmAudioStreamer.CaptureError.PERMISSION_REQUIRED, RuntimeStrings.micPermissionRequired())
             return
         }
-
-        val generation = sessionGeneration
-        if (!HoloVoiceAudioService.start(ctx, RuntimeStrings.tierLabel(cur.activeComputeTier, ctx))) {
-            _state.update { it.copy(micStreaming = false, sessionRequested = false,
-                connectionStatus = ConnectionStatus.ERROR, statusBanner = RuntimeStrings.micStartFailed()) }
-            return
+        HoloVoiceAudioService.start(ctx, RuntimeStrings.tierLabel(cur.activeComputeTier, ctx)) { started ->
+            synchronized(this) {
+                if (headsetMicrophone.active !== capture) return@start
+                if (!started) {
+                    failed(PcmAudioStreamer.CaptureError.AUDIO_RECORD_UNAVAILABLE, RuntimeStrings.micStartFailed())
+                    return@start
+                }
+                audioStreamer.start(
+                    scope = scope,
+                    context = ctx,
+                    sourceMode = cur.providerConfig.audioSourceMode,
+                    stereoSplit = !capture.enrollmentOnly && cur.providerConfig.dualChannelStereoSplit,
+                    onChunk = { chunk ->
+                        if (headsetMicrophone.active === capture) handleAudioChunk(chunk, capture.enrollmentOnly)
+                    },
+                    onError = ::failed,
+                )
+            }
         }
-
-        audioStreamer.start(
-            scope = scope,
-            context = ctx,
-            sourceMode = cur.providerConfig.audioSourceMode,
-            stereoSplit = cur.providerConfig.dualChannelStereoSplit,
-            onChunk = { chunk ->
-                if (generation == sessionGeneration) {
-                    if (!_state.value.micStreaming) _state.update { machine.setMicStreaming(it, true) }
-                    handleAudioChunk(chunk)
-                }
-            },
-            onError = { err, msg ->
-                if (generation != sessionGeneration) return@start
-                scope.launch { if (generation == sessionGeneration) closeSessionInputs() }
-                _state.update {
-                    it.copy(
-                        sessionRequested = false,
-                        micStreaming = false,
-                        micRmsLevel = 0f,
-                        connectionStatus = if (err == PcmAudioStreamer.CaptureError.PERMISSION_REQUIRED) {
-                            ConnectionStatus.PERMISSION_REQUIRED
-                        } else {
-                            ConnectionStatus.ERROR
-                        },
-                        statusBanner = msg,
-                    )
-                }
-            },
-        )
     }
 
-    private fun stopAudioCapture() {
+    @Synchronized
+    private fun stopAudioCapture(enrollmentOnly: Boolean = false) {
+        if (!headsetMicrophone.release(enrollmentOnly)) return
         audioStreamer.stop()
         appContext?.let { HoloVoiceAudioService.stop(it) }
-        _state.update { machine.setMicStreaming(it, false) }
+        if (_state.value.micStreaming) _state.update { machine.setMicStreaming(it, false) }
     }
 
-    private fun handleAudioChunk(chunk: PcmAudioStreamer.AudioChunk) {
+    private fun handleAudioChunk(chunk: PcmAudioStreamer.AudioChunk, enrollmentOnly: Boolean) {
         val cur = _state.value
-        _state.update { machine.updateMicRms(it, chunk.rms) }
-
         val monoShorts = if (chunk.channels == 2) PcmAudioStreamer.downmixStereoToMono(chunk.samples) else chunk.samples
+        if (cur.voiceprintModal.stage == VoiceprintStage.RECORDING) {
+            if (daemonEnrollingActive) {
+                handleDaemonEnrollmentChunk(monoShorts, chunk.rms)
+            } else if (onDeviceEngine.hasSpeakerExtractor) {
+                onDeviceEngine.acceptEnrollmentAudio(chunk.floatSamples, monoShorts, chunk.rms)
+            }
+        }
+        // Enrollment-only recordings must never reach captions, their level meter, or the failover replay buffer.
+        if (enrollmentOnly || !cur.sessionRequested || cur.activeComputeTier == ComputeTier.PHONE_COMPANION) return
+        _state.update { machine.updateMicRms(machine.setMicStreaming(it, true), chunk.rms) }
         val monoBytes = if (chunk.channels == 2) PcmAudioStreamer.shortsToLittleEndianBytes(monoShorts) else chunk.pcm16Bytes
         pcmReplayRing.append(monoBytes)
-
-        // Handle real microphone enrollment when daemon-backed (when on-device CAM++ is unavailable)
-        if (daemonEnrollingActive) {
-            handleDaemonEnrollmentChunk(monoShorts, chunk.rms)
-            return
-        }
-
-        // Handle real VAD-gated on-device enrollment when active
-        if (cur.voiceprintModal.stage == VoiceprintStage.RECORDING && onDeviceEngine.isReady) {
-            onDeviceEngine.acceptAudio(chunk.floatSamples, monoShorts, chunk.rms, chunk.timestampMs)
-            return
-        }
 
         when (cur.activeComputeTier) {
             ComputeTier.ON_DEVICE_OFFLINE -> {
@@ -744,13 +763,7 @@ class HoloVoiceController(
                 emitEnergyVadFallback(chunk.rms, chunk.timestampMs)
             }
 
-            ComputeTier.PHONE_COMPANION -> {
-                if (cur.connectionStatus == ConnectionStatus.CONNECTED && !cur.phoneCompanionConnected) {
-                    daemonClient.sendPcmBinary(chunk.pcm16Bytes)
-                } else if (onDeviceEngine.isReady && !cur.phoneCompanionConnected) {
-                    onDeviceEngine.acceptAudio(chunk.floatSamples, monoShorts, chunk.rms, chunk.timestampMs)
-                }
-            }
+            ComputeTier.PHONE_COMPANION -> Unit
 
             ComputeTier.CLOUD_REALTIME -> {
                 if (cur.providerConfig.cloudApiKey.isNotBlank()) {
@@ -821,7 +834,7 @@ class HoloVoiceController(
     }
 
     fun stopSession() {
-        startAfterPermission = false
+        pendingMicAction = null
         _state.update {
             it.copy(sessionRequested = false, phoneCompanionConnected = false, phoneAudioReceived = false,
                 connectionStatus = ConnectionStatus.IDLE, statusBanner = null,
@@ -833,6 +846,8 @@ class HoloVoiceController(
     private fun closeSessionInputs() {
         // Invalidate callbacks from closing sockets before preparing the next provider.
         sessionGeneration++
+        daemonConnected = false
+        if (_state.value.voiceprintModal.stage == VoiceprintStage.RECORDING) closeVoiceprintModal()
         daemonClient.disconnectWebSocket()
         directCloudClient.disconnect()
         phoneCompanionReceiver.stop()
@@ -1008,27 +1023,31 @@ class HoloVoiceController(
         _state.update { machine.openVoiceprintModal(it) }
     }
 
-    fun startVoiceprintEnrollment() {
+    fun startVoiceprintEnrollment(requestPermission: (() -> Boolean)? = null) {
         val cur = _state.value
         if (!cur.micPermissionGranted) {
-            _state.update { machine.failVoiceprintEnrollment(it, RuntimeStrings.enrollNeedsMicPermission()) }
+            pendingMicAction = MicrophoneAction.ENROLLMENT
+            if (requestPermission?.invoke() != true) {
+                pendingMicAction = null
+                failEnrollment(RuntimeStrings.enrollNeedsMicPermission())
+            }
             return
         }
-        if (!(onDeviceEngine.isReady && onDeviceEngine.hasSpeakerExtractor) &&
-            cur.connectionStatus != ConnectionStatus.CONNECTED
-        ) {
+        if (cur.voiceprintModal.stage == VoiceprintStage.RECORDING) return
+        val localExtractorReady = onDeviceEngine.isReady && onDeviceEngine.hasSpeakerExtractor
+        if (!localExtractorReady && !daemonConnected) {
             _state.update { machine.failVoiceprintEnrollment(it, RuntimeStrings.enrollNeedsCamppOrDaemon()) }
             return
         }
         _state.update { machine.startVoiceprintRecording(it) }
-        enrollmentOwnsMic = !cur.micStreaming && !cur.sessionRequested
-        if (enrollmentOwnsMic) startRealAudioCapture()
+        val generation = ++enrollmentGeneration
 
-        if (onDeviceEngine.isReady && onDeviceEngine.hasSpeakerExtractor) {
+        if (localExtractorReady) {
             daemonEnrollingActive = false
             onDeviceEngine.startVoiceprintEnrollment(
                 targetVoicedMs = 2500L,
-                onProgress = { prog ->
+                onProgress = progress@{ prog ->
+                    if (generation != enrollmentGeneration) return@progress
                     _state.update {
                         machine.updateVoiceprintProgress(
                             state = it,
@@ -1039,18 +1058,17 @@ class HoloVoiceController(
                     }
                 },
                 onComplete = { result ->
-                    releaseEnrollmentMicrophone()
-                    _state.update {
-                        machine.completeVoiceprintEnrollment(it, result.embedding, result.confidence)
-                    }
-                    persistSpeakersAsync()
-                    val cfg = _state.value.providerConfig
-                    if (cfg.daemonUrl.isNotBlank() && _state.value.activeComputeTier != ComputeTier.ON_DEVICE_OFFLINE) {
-                        scope.launch {
+                    scope.launch {
+                        if (generation != enrollmentGeneration) return@launch
+                        stopAudioCapture(enrollmentOnly = true)
+                        _state.update { machine.completeVoiceprintEnrollment(it, result.embedding, result.confidence) }
+                        persistSpeakersAsync()
+                        if (daemonConnected) {
+                            val curState = _state.value
                             daemonClient.enrollVoiceprint(
-                                config = cfg,
+                                config = curState.providerConfig,
                                 speakerId = SpeakerClusteringEngine.SELF_SPEAKER_ID,
-                                name = _state.value.selfSpeaker.name,
+                                name = curState.selfSpeaker.name,
                                 durationMs = result.voicedDurationMs,
                                 pcmBytes = PcmAudioStreamer.shortsToLittleEndianBytes(result.pcmSamples),
                                 embedding = result.embedding,
@@ -1058,30 +1076,24 @@ class HoloVoiceController(
                         }
                     }
                 },
-                onFailed = { errorMsg ->
-                    releaseEnrollmentMicrophone()
-                    _state.update { machine.failVoiceprintEnrollment(it, errorMsg) }
+                onFailed = { message ->
+                    scope.launch { if (generation == enrollmentGeneration) failEnrollment(message) }
                 },
             )
-            return
-        }
-
-        // Fallback when CAM++ ONNX is not pushed locally: require live Mac daemon with real speech PCM
-        if (cur.connectionStatus == ConnectionStatus.CONNECTED) {
+        } else {
             synchronized(daemonEnrollShorts) { daemonEnrollShorts.clear() }
             daemonEnrollingActive = true
-        } else {
-            _state.update {
-                machine.failVoiceprintEnrollment(it, RuntimeStrings.enrollNeedsCamppOrDaemon())
-            }
         }
+        startRealAudioCapture(enrollmentOnly = true)
     }
 
     private fun handleDaemonEnrollmentChunk(monoShorts: ShortArray, rms: Float) {
+        val generation = enrollmentGeneration
         val isVoiced = rms >= 0.022f
         val voicedMs: Long
         var completedPcm: ShortArray? = null
         synchronized(daemonEnrollShorts) {
+            if (!daemonEnrollingActive || generation != enrollmentGeneration) return
             if (isVoiced) {
                 for (s in monoShorts) {
                     if (daemonEnrollShorts.size < 48_000) daemonEnrollShorts.add(s)
@@ -1098,16 +1110,17 @@ class HoloVoiceController(
             machine.updateVoiceprintProgress(it, voicedMs, rms, isVoiced)
         }
         val pcm = completedPcm ?: return
-        releaseEnrollmentMicrophone()
-        val cfg = _state.value.providerConfig
         scope.launch {
+            if (generation != enrollmentGeneration) return@launch
+            stopAudioCapture(enrollmentOnly = true)
             val ok = daemonClient.enrollVoiceprint(
-                config = cfg,
+                config = _state.value.providerConfig,
                 speakerId = SpeakerClusteringEngine.SELF_SPEAKER_ID,
                 name = _state.value.selfSpeaker.name,
                 durationMs = voicedMs,
                 pcmBytes = PcmAudioStreamer.shortsToLittleEndianBytes(pcm),
             )
+            if (generation != enrollmentGeneration) return@launch
             if (ok) {
                 _state.update {
                     machine.completeVoiceprintEnrollment(it, emptyList(), confidence = 0.94f)
@@ -1121,17 +1134,24 @@ class HoloVoiceController(
         }
     }
 
-    private fun releaseEnrollmentMicrophone() {
-        if (enrollmentOwnsMic) {
-            enrollmentOwnsMic = false
-            stopAudioCapture()
+    private fun cancelEnrollment() {
+        if (pendingMicAction == MicrophoneAction.ENROLLMENT) pendingMicAction = null
+        enrollmentGeneration++
+        synchronized(daemonEnrollShorts) {
+            daemonEnrollingActive = false
+            daemonEnrollShorts.clear()
         }
+        onDeviceEngine.cancelVoiceprintEnrollment()
+        stopAudioCapture(enrollmentOnly = true)
+    }
+
+    private fun failEnrollment(message: String) {
+        cancelEnrollment()
+        _state.update { machine.failVoiceprintEnrollment(it, message) }
     }
 
     fun resetVoiceprint() {
-        releaseEnrollmentMicrophone()
-        onDeviceEngine.cancelVoiceprintEnrollment()
-        daemonEnrollingActive = false
+        cancelEnrollment()
         _state.update { machine.resetVoiceprint(it) }
         scope.launch(Dispatchers.IO) {
             voiceprintStore?.clearSelfVoiceprint()
@@ -1139,9 +1159,7 @@ class HoloVoiceController(
     }
 
     fun closeVoiceprintModal() {
-        releaseEnrollmentMicrophone()
-        onDeviceEngine.cancelVoiceprintEnrollment()
-        daemonEnrollingActive = false
+        cancelEnrollment()
         _state.update { machine.closeVoiceprintModal(it) }
     }
 

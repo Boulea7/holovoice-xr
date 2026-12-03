@@ -518,13 +518,6 @@ export function App() {
 
   return (
     <div className="hv-shell" data-testid="holovoice-app">
-      {!spatialReady && (
-        <div className="hv-ambient-room" aria-hidden="true">
-          <div className="hv-ambient-horizon" />
-          <div className="hv-ambient-grid" />
-        </div>
-      )}
-
       {/* Collapsed Leading Vertical Rail (strictly 3 primary views + settings) */}
       <nav
         className={`hv-rail hv-glass${railExpanded ? ' expanded' : ''}`}
@@ -609,7 +602,6 @@ export function App() {
             computeTier={computeTier}
             anchoringMode={anchoringMode}
             headYawDeg={headYawDeg}
-            daemonUrl={config.daemonUrl}
             onAnchoringModeChange={setAnchoringMode}
             onFocusSpeakerAzimuth={setHeadYawDeg}
             onPinAnchor={handlePinAnchor}

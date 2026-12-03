@@ -39,6 +39,8 @@
     <string name="perm_subtitle">HoloVoice XR 全程基于真实人声识别，无虚构演示字幕。请授予麦克风权限开启实时双语字幕，并可选开启相机实现人脸追踪锚定。</string>
     <string name="perm_grant_mic">启用麦克风</string>
     <string name="perm_grant_camera">用相机定位说话人</string>
+    <string name="perm_system_settings">应用权限与通知</string>
+    <string name="perm_access_disabled_hint">权限未开启。你可以重试，或在设置中选择「应用权限与通知」。</string>
     <string name="perm_mic_granted">麦克风已授权</string>
     <string name="perm_camera_granted">相机追踪已就绪</string>
     <string name="perm_camera_optional_hint">未开相机时，注视钉选 WorldAnchor 与径向座次始终可用。</string>
@@ -158,6 +160,8 @@
     <string name="provider_hide_details">收起连接与拾音设置</string>
     <string name="provider_pairing_code">配对码</string>
     <string name="provider_cloud_key">直连语音服务密钥（可选）</string>
+    <string name="provider_cloud_app_key">豆包应用密钥</string>
+    <string name="provider_custom_endpoint_required">请输入 HTTP 或 HTTPS 翻译服务地址。</string>
     <string name="provider_translation_key">翻译服务密钥</string>
     <string name="provider_translation_model">翻译模型</string>
     <string name="provider_translation_service">翻译服务</string>
@@ -166,6 +170,7 @@
     <string name="companion_no_web">如需用手机浏览器收音，请在「语音与翻译」填入已配对电脑可访问的 HTTPS 地址。原生麦克风客户端也可直接连接头显接收器。</string>
     <string name="companion_native_endpoint">原生麦克风客户端地址 %1$s</string>
     <string name="companion_use">使用手机麦克风</string>
+    <string name="companion_receiver_start_hint">选择「使用手机麦克风」可启动头显接收器。</string>
     <string name="caption_direction_left">左侧</string>
     <string name="caption_direction_right">右侧</string>
     <string name="caption_direction_front">前方</string>

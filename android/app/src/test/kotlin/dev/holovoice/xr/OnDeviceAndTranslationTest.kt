@@ -3,13 +3,17 @@ package dev.holovoice.xr
 import dev.holovoice.xr.asr.OnDeviceSpeechEngine
 import dev.holovoice.xr.model.ComputeTier
 import dev.holovoice.xr.model.ProviderConfig
+import dev.holovoice.xr.model.ProviderKind
+import dev.holovoice.xr.model.ProviderModalState
 import dev.holovoice.xr.model.RuntimeStrings
 import dev.holovoice.xr.model.TranslationBackend
 import dev.holovoice.xr.models.OfflineModelRegistry
+import dev.holovoice.xr.network.HoloVoiceConfigStore
 import dev.holovoice.xr.network.HoloVoiceDaemonClient
 import dev.holovoice.xr.network.DirectCloudAsrClient
 import dev.holovoice.xr.network.PhoneCompanionReceiver
 import dev.holovoice.xr.translate.ClausePrefixTranslator
+import dev.holovoice.xr.ui.ProviderDestinationsDraft
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -41,6 +45,9 @@ class OnDeviceAndTranslationTest {
         assertFalse(probe(404, """{"data":[{"id":"speech-mt"}]}"""))
         assertFalse(probe(200, """{"data":[{"id":"other"}]}"""))
         assertTrue(probe(200, """{"data":[{"id":"speech-mt"}]}"""))
+        assertTrue(probe(200, """{"data":[{"id":"speech-mt:latest"}]}"""))
+        assertFalse(probe(200, """{"data":[{"id":"speech-mt:large"}]}"""))
+        assertFalse(probe(200, """{}"""))
     }
 
     @Test
@@ -57,7 +64,69 @@ class OnDeviceAndTranslationTest {
         assertNull(HoloVoiceDaemonClient.phoneBrowserPage("http://192.0.2.1:9488"))
         assertNull(HoloVoiceDaemonClient.phoneBrowserPage("https://127.0.0.1:9488"))
         assertNull(HoloVoiceDaemonClient.phoneBrowserPage("https://[::1]:9488"))
+        assertNull(HoloVoiceDaemonClient.phoneBrowserPage("https://[0:0:0:0:0:0:0:1]:9488"))
+        assertNull(HoloVoiceDaemonClient.phoneBrowserPage("https://[0:0:0:0:0:0:0:0]:9488"))
+        assertNull(HoloVoiceDaemonClient.phoneBrowserPage("https://localhost.:9488"))
+        assertNull(HoloVoiceDaemonClient.phoneReceiverAddress("ws://127.0.0.1:9490/ws/companion"))
+        val direct = "ws://192.0.2.8:9490/ws/companion"
+        assertEquals(direct, HoloVoiceDaemonClient.phoneReceiverAddress(direct))
         assertEquals("https://companion.example/companion", HoloVoiceDaemonClient.phoneBrowserPage("https://companion.example"))
+    }
+
+    @Test
+    fun addressesAndKeysFollowTheBackendAndOriginDuringEditing() {
+        val edits = ProviderDestinationsDraft()
+        val original = ProviderModalState(
+            draftDaemonUrl = "https://mac.example:443/old", draftPairingToken = "pair", draftPairingCode = "code",
+            draftTranslationBackend = TranslationBackend.CUSTOM,
+            draftTranslationEndpoint = "https://mt.example/v1/chat/completions", draftTranslationModel = "custom-mt",
+            draftTranslationApiKey = "translation",
+            draftProvider = ProviderKind.OPENAI_REALTIME, draftCloudApiKey = "speech",
+        )
+        val temporarilyCleared = edits.withDaemonAddress(original, "")
+        assertTrue(temporarilyCleared.draftPairingToken.isEmpty())
+        assertEquals("code", edits.withDaemonAddress(temporarilyCleared, "wss://MAC.EXAMPLE/ws").draftPairingCode)
+        assertTrue(edits.withDaemonAddress(original, "https://mac.example:9443").draftPairingToken.isEmpty())
+        assertTrue(edits.withDaemonAddress(original, "http://mac.example").draftPairingToken.isEmpty())
+
+        val other = edits.withTranslationAddress(original, "https://other.example")
+        assertTrue(other.draftTranslationApiKey.isEmpty())
+        val restored = edits.withTranslationAddress(other, "https://MT.EXAMPLE:443/alternate")
+        assertEquals("translation", restored.draftTranslationApiKey)
+        assertEquals("custom-mt", restored.draftTranslationModel)
+        val cloud = edits.withTranslationBackend(restored, TranslationBackend.OPENAI)
+        assertEquals(ClausePrefixTranslator.DEFAULT_OPENAI_CHAT_URL, cloud.draftTranslationEndpoint)
+        assertEquals(ClausePrefixTranslator.DEFAULT_OPENAI_MODEL, cloud.draftTranslationModel)
+        assertTrue(cloud.draftTranslationApiKey.isEmpty())
+        val custom = edits.withTranslationBackend(cloud.copy(draftTranslationApiKey = "cloud"), TranslationBackend.CUSTOM)
+        assertEquals(restored.draftTranslationApiKey, custom.draftTranslationApiKey)
+        assertEquals(restored.draftTranslationModel, custom.draftTranslationModel)
+        assertEquals(restored.draftTranslationEndpoint, custom.draftTranslationEndpoint)
+        val doubao = edits.withSpeechProvider(original, ProviderKind.DOUBAO_REALTIME)
+        assertTrue(doubao.draftCloudApiKey.isEmpty())
+        assertEquals("speech", edits.withSpeechProvider(doubao, ProviderKind.OPENAI_REALTIME).draftCloudApiKey)
+    }
+
+    @Test
+    fun explicitCloudGatewayReceivesOnlyCredentialsEnteredForIt() {
+        val translator = ClausePrefixTranslator()
+        val gateway = "https://translation.example/v1/chat/completions"
+        val configured = ProviderConfig(translationBackend = TranslationBackend.OPENAI, translationEndpoint = gateway,
+            translationApiKey = "fixture")
+        assertEquals(gateway, translator.buildRequest("hello", "en", "zh", configured)?.endpointUrl)
+        val legacy = HoloVoiceConfigStore.legacyCloudDestination(configured)
+        assertEquals(ClausePrefixTranslator.DEFAULT_OPENAI_CHAT_URL, legacy.translationEndpoint)
+        val migrated = translator.buildRequest("hello", "en", "zh", legacy)
+        assertEquals(ClausePrefixTranslator.DEFAULT_OPENAI_CHAT_URL, migrated?.endpointUrl)
+    }
+
+    @Test
+    fun customTranslationRequiresAnExplicitHttpEndpoint() = runTest {
+        val blank = ProviderConfig(translationBackend = TranslationBackend.CUSTOM, translationEndpoint = "")
+        val translator = ClausePrefixTranslator()
+        assertNull(translator.buildRequest("hello", "en", "zh", blank))
+        assertEquals(false to RuntimeStrings.invalidTranslationEndpoint(), translator.probeTranslator(blank))
+        assertNull(translator.buildRequest("hello", "en", "zh", blank.copy(translationEndpoint = "file:///tmp/test")))
     }
 
     @Test

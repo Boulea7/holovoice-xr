@@ -9,8 +9,11 @@ import dev.holovoice.xr.model.RuntimeStrings
 import dev.holovoice.xr.model.SpatialAnchor3D
 import dev.holovoice.xr.model.TranslationBackend
 import dev.holovoice.xr.protocol.HoloVoiceProtocol
+import dev.holovoice.xr.translate.ClausePrefixTranslator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -247,11 +250,37 @@ class HoloVoiceDaemonClient(
         // Phone browsers can capture audio only in a secure context. Their own loopback
         // address and the headset's raw WebSocket receiver cannot serve this page.
         fun phoneBrowserPage(baseUrl: String): String? {
-            val uri = runCatching { java.net.URI(toHttpUrl(baseUrl, "/companion")) }.getOrNull() ?: return null
-            val host = uri.host?.trim('[', ']')?.lowercase() ?: return null
-            if (uri.scheme != "https" || uri.userInfo != null || host == "localhost" || host.endsWith(".localhost") ||
-                host.startsWith("127.") || host == "::1" || host == "0.0.0.0" || host == "::") return null
-            return uri.toString()
+            val url = asHttpUrl(baseUrl) ?: return null
+            if (!url.isHttps || !reachableByPhone(url) || url.query != null || url.fragment != null) return null
+            return url.newBuilder().encodedPath(url.encodedPath.trimEnd('/') + "/companion").build().toString()
+        }
+
+        fun phoneReceiverAddress(endpoint: String?): String? {
+            if (endpoint == null || !(endpoint.startsWith("ws://") || endpoint.startsWith("wss://"))) return null
+            val url = asHttpUrl(endpoint) ?: return null
+            return endpoint.takeIf { reachableByPhone(url) }
+        }
+
+        private fun reachableByPhone(url: HttpUrl): Boolean {
+            val host = url.host.trimEnd('.')
+            return host != "localhost" && !host.endsWith(".localhost") &&
+                !host.startsWith("127.") && host !in setOf("0", "0.0.0.0", "::", "::1")
+        }
+
+        internal fun credentialOrigin(url: String): HttpUrl? = asHttpUrl(url)
+            ?.newBuilder()?.encodedPath("/")?.query(null)?.fragment(null)?.build()
+
+        fun sameCredentialOrigin(first: String, second: String): Boolean =
+            credentialOrigin(first)?.let { it == credentialOrigin(second) } == true
+
+        private fun asHttpUrl(url: String): HttpUrl? {
+            val raw = url.trim()
+            val http = when {
+                raw.startsWith("ws://", ignoreCase = true) -> "http://" + raw.substringAfter("://")
+                raw.startsWith("wss://", ignoreCase = true) -> "https://" + raw.substringAfter("://")
+                else -> raw
+            }
+            return http.toHttpUrlOrNull()?.takeIf { it.username.isEmpty() && it.password.isEmpty() }
         }
 
         fun toHttpUrl(baseUrl: String, path: String): String {
@@ -314,6 +343,7 @@ object HoloVoiceConfigStore {
     private const val KEY_PAIRING_TOKEN = "pairing_token"
     private const val KEY_PHONE_COMPANION_URL = "phone_companion_url"
     private const val KEY_TRANSLATION_BACKEND = "translation_backend"
+    private const val KEY_EXPLICIT_TRANSLATION_ENDPOINT = "translation_endpoint_explicit"
     private const val KEY_TRANSLATION_ENDPOINT = "translation_endpoint"
     private const val KEY_TRANSLATION_MODEL = "translation_model"
     private const val KEY_TRANSLATION_API_KEY = "translation_api_key"
@@ -322,7 +352,7 @@ object HoloVoiceConfigStore {
 
     fun load(context: Context): ProviderConfig {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return ProviderConfig(
+        val config = ProviderConfig(
             daemonUrl = prefs.getString(KEY_DAEMON_URL, "http://127.0.0.1:9488") ?: "http://127.0.0.1:9488",
             provider = ProviderKind.fromWire(prefs.getString(KEY_PROVIDER, ProviderKind.ON_DEVICE_SHERPA.wireId)),
             autoRouteComputeTier = prefs.getBoolean(KEY_AUTO_ROUTE, true),
@@ -344,6 +374,22 @@ object HoloVoiceConfigStore {
             cloudApiKey = prefs.getString(KEY_CLOUD_API_KEY, "") ?: "",
             cloudAppKey = prefs.getString(KEY_CLOUD_APP_KEY, "") ?: "",
         )
+        return if (prefs.getBoolean(KEY_EXPLICIT_TRANSLATION_ENDPOINT, false)) config else legacyCloudDestination(config)
+    }
+
+    // Previously these presets ignored unrelated URLs left behind by the old common form.
+    // Preserve the origin that actually received an existing key when opening that configuration.
+    internal fun legacyCloudDestination(config: ProviderConfig): ProviderConfig {
+        val configured = config.translationEndpoint.trim()
+        val (marker, fallback) = when (config.translationBackend) {
+            TranslationBackend.OPENAI -> "openai" to ClausePrefixTranslator.DEFAULT_OPENAI_CHAT_URL
+            TranslationBackend.DOUBAO -> "volces" to ClausePrefixTranslator.DEFAULT_DOUBAO_ARK_URL
+            TranslationBackend.DEEPL -> "deepl" to if (config.translationApiKey.trim().endsWith(":fx")) {
+                ClausePrefixTranslator.DEFAULT_DEEPL_FREE_URL
+            } else ClausePrefixTranslator.DEFAULT_DEEPL_PRO_URL
+            else -> return config
+        }
+        return if (configured.contains(marker, ignoreCase = true)) config else config.copy(translationEndpoint = fallback)
     }
 
     fun save(context: Context, config: ProviderConfig) {
@@ -359,6 +405,7 @@ object HoloVoiceConfigStore {
             .putString(KEY_PAIRING_TOKEN, config.pairingToken)
             .putString(KEY_PHONE_COMPANION_URL, config.phoneCompanionUrl)
             .putString(KEY_TRANSLATION_BACKEND, config.translationBackend.wireId)
+            .putBoolean(KEY_EXPLICIT_TRANSLATION_ENDPOINT, true)
             .putString(KEY_TRANSLATION_ENDPOINT, config.translationEndpoint)
             .putString(KEY_TRANSLATION_MODEL, config.translationModel)
             .putString(KEY_TRANSLATION_API_KEY, config.translationApiKey)

@@ -172,7 +172,7 @@ zipalign -c -P 16 4 app/build/outputs/apk/release/app-release-unsigned.apk
 adb -s <adb-serial> install -r -g app/build/outputs/apk/debug/app-debug.apk
 ```
 
-For completely offline translation, install and start the optional translator on the headset. Run the following from the repository root. Select **本地模型** in the app, use model `HY-MT1.5-1.8B` and endpoint `http://127.0.0.1:8080/v1/chat/completions`.
+For offline translation, run the following from the repository root. In the headset app, select **本地模型**, choose `HY-MT1.5-1.8B`, and use `http://127.0.0.1:8080/v1/chat/completions`. Tencent’s license for this model excludes the European Union, the United Kingdom, and South Korea. A fresh installation asks you to review the license and confirm your use is eligible before downloading. [Pinned Tencent HY Community License](https://huggingface.co/tencent/HY-MT1.5-1.8B-GGUF/blob/265b2e615a7dc9b06c435dc878829ad99a512ba2/License.txt)
 
 ```sh
 python3 scripts/spacepro-offline-translator.py setup
@@ -180,7 +180,7 @@ python3 scripts/spacepro-offline-translator.py start
 python3 scripts/spacepro-offline-translator.py status
 ```
 
-只有首次下载需要联网。模型在头显运行。多台 ADB 设备在线时在命令末尾加 `--serial <设备序列号>`。完成后运行 `python3 scripts/spacepro-offline-translator.py stop` 释放内存，头显重启后可再次运行 `start`。详见[按需翻译工具](./scripts/spacepro-offline-translator.py)。
+首次安装可在确认时取消。已阅读许可并确认适用的自动化部署可使用 `setup --accept-model-license`。已有安装的校验、启动和停止可直接执行。只有首次下载需要联网，模型在头显运行。多台 ADB 设备在线时在命令末尾加 `--serial <设备序列号>`。完成后运行 `python3 scripts/spacepro-offline-translator.py stop` 释放内存，头显重启后可再次运行 `start`。详见[按需翻译工具](./scripts/spacepro-offline-translator.py)。
 
 > Prebuilt `app-debug.apk`, `app-release-unsigned.apk`, and `CGO_ENABLED=0` `holovoice-daemon` binaries (`darwin/arm64`, `linux/arm64`, `linux/amd64`) are published under [GitHub Releases](https://github.com/Boulea7/holovoice-xr/releases).
 
@@ -205,7 +205,8 @@ go build -o holovoice-daemon ./cmd/holovoice-daemon
 adb -s 127.0.0.1:15555 reverse tcp:9488 tcp:9488
 ```
 
-- **LAN pairing.** Request a single-use code on the computer and enter it under Speech and translation → Connection and audio settings. On a phone, use a trusted HTTPS address for the paired daemon. A headset or computer loopback address works only on that same device.
+- **LAN pairing.** Request a one-time code on the computer. Open the paired computer’s `/companion` page on the phone and enter the code, or scan the pairing QR on the headset. The page enables audio only after the speech engine accepts the pairing. You can pair and read subtitles over plain LAN HTTP. To use a phone microphone, open the same page through an existing HTTPS address trusted by that phone, then allow microphone access in the browser. For testing on the computer that runs the daemon, `http://127.0.0.1:9488/companion` works in a microphone-capable browser. A headset using ADB reverse at a loopback address can reach the Mac engine, but it needs a phone-reachable HTTPS address in Speech and translation to offer a browser-microphone QR.
+- **手机端。** 局域网 HTTP 地址可用于配对、阅读字幕。手机收音需使用手机信任的 HTTPS 地址，点「开始收音」后允许浏览器使用麦克风。若之前已拒绝，可在该网站的浏览器权限设置中开启。
 
 ### 4. Optional Tier 4: Cloud ASR & Translation Providers (Environment Variables Only) / 云端实时配置
 

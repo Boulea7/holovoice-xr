@@ -8,7 +8,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -72,9 +71,7 @@ fun FeishuCalmTranscriptView(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(HoloVoiceTokens.InnerCorner))
-                    .background(HoloVoiceTokens.GlassSurfaceElevated)
-                    .border(1.dp, HoloVoiceTokens.GlassBorder, RoundedCornerShape(HoloVoiceTokens.InnerCorner))
+                    .spatialGlass(RoundedCornerShape(HoloVoiceTokens.InnerCorner), HoloVoiceTokens.GlassSurfaceElevated)
                     .padding(horizontal = 20.dp, vertical = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin),
@@ -131,9 +128,7 @@ fun FeishuCalmTranscriptView(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(HoloVoiceTokens.InnerCorner))
-                    .background(HoloVoiceTokens.GlassSurfaceElevated)
-                    .border(1.dp, HoloVoiceTokens.GlassBorder, RoundedCornerShape(HoloVoiceTokens.InnerCorner))
+                    .spatialGlass(RoundedCornerShape(HoloVoiceTokens.InnerCorner), HoloVoiceTokens.GlassSurfaceElevated)
                     .padding(horizontal = 18.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -149,7 +144,6 @@ fun FeishuCalmTranscriptView(
                         modifier = Modifier
                             .clip(RoundedCornerShape(HoloVoiceTokens.PillCorner))
                             .background(HoloVoiceTokens.GlassSurfaceSubtle)
-                            .border(1.dp, spColor.copy(alpha = 0.5f), RoundedCornerShape(HoloVoiceTokens.PillCorner))
                             .padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -182,9 +176,7 @@ fun FeishuCalmTranscriptView(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .clip(RoundedCornerShape(HoloVoiceTokens.OuterCorner))
-                    .background(HoloVoiceTokens.GlassSurface)
-                    .border(1.dp, HoloVoiceTokens.GlassBorder, RoundedCornerShape(HoloVoiceTokens.OuterCorner))
+                    .spatialGlass(RoundedCornerShape(HoloVoiceTokens.OuterCorner), HoloVoiceTokens.GlassSurface)
                     .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin),
             ) {

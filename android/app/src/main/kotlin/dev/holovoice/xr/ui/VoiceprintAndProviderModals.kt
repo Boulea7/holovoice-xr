@@ -1,7 +1,6 @@
 package dev.holovoice.xr.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -43,7 +43,10 @@ import dev.holovoice.xr.model.ProviderKind
 import dev.holovoice.xr.model.ProviderModalState
 import dev.holovoice.xr.model.TranslationBackend
 import dev.holovoice.xr.model.VoiceprintStage
+import dev.holovoice.xr.network.HoloVoiceDaemonClient
 import dev.holovoice.xr.state.HoloVoiceUiState
+import dev.holovoice.xr.translate.ClausePrefixTranslator
+import okhttp3.HttpUrl
 
 /**
  * Real >=2.5s VAD-Gated 192-dim CAM++ "Register My Voice" Onboarding Card:
@@ -77,9 +80,7 @@ fun VoiceprintOnboardingSheet(
         Column(
             modifier = Modifier
                 .widthIn(min = 520.dp, max = 680.dp)
-                .clip(RoundedCornerShape(HoloVoiceTokens.OuterCorner))
-                .background(HoloVoiceTokens.GlassModalSurface)
-                .border(1.5.dp, HoloVoiceTokens.SelfSky.copy(alpha = 0.65f), RoundedCornerShape(HoloVoiceTokens.OuterCorner))
+                .spatialGlass(RoundedCornerShape(HoloVoiceTokens.OuterCorner), HoloVoiceTokens.GlassModalSurface, 5.dp)
                 .padding(28.dp),
             verticalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin),
         ) {
@@ -137,12 +138,13 @@ fun VoiceprintOnboardingSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                val bars = if (modal.waveformSamples.isEmpty()) List(16) { 0.08f } else modal.waveformSamples.takeLast(16)
-                bars.forEach { level ->
+                val bars = modal.waveformSamples.takeLast(16)
+                repeat(16) { index ->
+                    val level = bars.getOrNull(index)?.coerceIn(0f, 1f) ?: 0f
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height((8 + (level * 34)).dp)
+                            .height((level * 42).dp)
                             .clip(RoundedCornerShape(4.dp))
                             .background(
                                 when {
@@ -244,6 +246,8 @@ fun ProviderSettingsSheet(
     onClose: () -> Unit,
 ) {
     val modal = state.providerModal
+    val destinations = remember(modal.open) { ProviderDestinationsDraft() }
+    val invalidEndpoint = stringResource(R.string.provider_custom_endpoint_required)
     val closeSettingsLabel = stringResource(R.string.provider_close_settings)
     val scrollState = rememberScrollState()
     var advanced by rememberSaveable { mutableStateOf(false) }
@@ -259,9 +263,7 @@ fun ProviderSettingsSheet(
             modifier = Modifier
                 .widthIn(min = 700.dp, max = 900.dp)
                 .heightIn(max = 590.dp)
-                .clip(RoundedCornerShape(HoloVoiceTokens.OuterCorner))
-                .background(HoloVoiceTokens.GlassModalSurface)
-                .border(1.5.dp, HoloVoiceTokens.GlassBorderActive, RoundedCornerShape(HoloVoiceTokens.OuterCorner))
+                .spatialGlass(RoundedCornerShape(HoloVoiceTokens.OuterCorner), HoloVoiceTokens.GlassModalSurface, 5.dp)
                 .padding(horizontal = 24.dp, vertical = 20.dp),
             verticalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin),
         ) {
@@ -310,8 +312,8 @@ fun ProviderSettingsSheet(
                     ComputeTier.entries.forEach { tier ->
                         SettingsChoice(stringResource(HoloVoiceTokens.tierLabelRes(tier)), modal.draftProvider.tier == tier) {
                             if (modal.draftProvider.tier != tier) {
-                                onUpdateDraft { it.copy(draftProvider = ProviderKind.entries.first { kind -> kind.tier == tier },
-                                    draftCloudApiKey = "", draftCloudAppKey = "", validationError = null) }
+                                val provider = ProviderKind.entries.first { it.tier == tier }
+                                onUpdateDraft { destinations.withSpeechProvider(it, provider) }
                             }
                         }
                     }
@@ -330,7 +332,7 @@ fun ProviderSettingsSheet(
                         ProviderKind.entries.filter { it.tier == ComputeTier.CLOUD_REALTIME }.forEach { kind ->
                             SettingsChoice(kind.displayName, modal.draftProvider == kind) {
                                 if (kind != modal.draftProvider) {
-                                    onUpdateDraft { it.copy(draftProvider = kind, draftCloudApiKey = "", draftCloudAppKey = "", validationError = null) }
+                                    onUpdateDraft { destinations.withSpeechProvider(it, kind) }
                                 }
                             }
                         }
@@ -363,7 +365,7 @@ fun ProviderSettingsSheet(
                 if (advanced) {
                     if (modal.draftProvider.tier != ComputeTier.ON_DEVICE_OFFLINE) {
                         SettingsLabel(R.string.provider_daemon_url)
-                        HoloVoiceTextField(modal.draftDaemonUrl, { url -> onUpdateDraft { it.copy(draftDaemonUrl = url, draftPairingToken = "", draftPairingCode = "", validationError = null) } },
+                        HoloVoiceTextField(modal.draftDaemonUrl, { url -> onUpdateDraft { destinations.withDaemonAddress(it, url) } },
                             Modifier.fillMaxWidth(), placeholderText = "http://127.0.0.1:9488")
                         HoloVoiceTextField(modal.draftPairingToken, { token -> onUpdateDraft { it.copy(draftPairingToken = token) } },
                             Modifier.fillMaxWidth(), placeholderText = stringResource(R.string.provider_pairing_token), secret = true)
@@ -378,7 +380,7 @@ fun ProviderSettingsSheet(
                             Modifier.fillMaxWidth(), placeholderText = stringResource(R.string.provider_cloud_key), secret = true)
                         if (modal.draftProvider == ProviderKind.DOUBAO_REALTIME) {
                             HoloVoiceTextField(modal.draftCloudAppKey, { key -> onUpdateDraft { it.copy(draftCloudAppKey = key) } },
-                                Modifier.fillMaxWidth(), placeholderText = "App Key", secret = true)
+                                Modifier.fillMaxWidth(), placeholderText = stringResource(R.string.provider_cloud_app_key), secret = true)
                         }
                     }
                     if (modal.draftProvider != ProviderKind.PHONE_COMPANION) {
@@ -410,18 +412,17 @@ fun ProviderSettingsSheet(
                                     SettingsChoice(if (RuntimeStrings.isChinese()) backend.labelZh else backend.labelEn,
                                         modal.draftTranslationBackend == backend) {
                                         if (backend != modal.draftTranslationBackend) {
-                                            onUpdateDraft { it.copy(draftTranslationBackend = backend, draftTranslationApiKey = "",
-                                                draftTranslationEndpoint = "", draftTranslationModel = "") }
+                                            onUpdateDraft { destinations.withTranslationBackend(it, backend) }
                                         }
                                     }
                                 }
                             }
                         }
-                        HoloVoiceTextField(modal.draftTranslationEndpoint, { url -> onUpdateDraft { it.copy(draftTranslationEndpoint = url, draftTranslationApiKey = "") } },
+                        HoloVoiceTextField(modal.draftTranslationEndpoint, { url -> onUpdateDraft { destinations.withTranslationAddress(it, url) } },
                             Modifier.fillMaxWidth(), placeholderText = stringResource(R.string.provider_translation_endpoint))
                         HoloVoiceTextField(modal.draftTranslationModel, { name -> onUpdateDraft { it.copy(draftTranslationModel = name) } },
                             Modifier.fillMaxWidth(), placeholderText = stringResource(R.string.provider_translation_model))
-                        HoloVoiceTextField(modal.draftTranslationApiKey, { key -> onUpdateDraft { it.copy(draftTranslationApiKey = key) } },
+                        HoloVoiceTextField(modal.draftTranslationApiKey, { key -> onUpdateDraft { destinations.withTranslationKey(it, key) } },
                             Modifier.fillMaxWidth(), placeholderText = stringResource(R.string.provider_translation_key), secret = true)
                     }
                 }
@@ -440,7 +441,7 @@ fun ProviderSettingsSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(1.dp)
-                    .background(HoloVoiceTokens.GlassBorder),
+                    .background(HoloVoiceTokens.Separator),
             )
 
             Row(
@@ -449,7 +450,15 @@ fun ProviderSettingsSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Button(
-                    onClick = onApply,
+                    onClick = {
+                        if (modal.draftBilingual && modal.draftTranslationBackend == TranslationBackend.CUSTOM &&
+                            !ClausePrefixTranslator.validEndpoint(modal.draftTranslationEndpoint)
+                        ) {
+                            onUpdateDraft { it.copy(validationError = invalidEndpoint) }
+                        } else {
+                            onApply()
+                        }
+                    },
                     modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
                     size = ButtonDefaults.Regular,
                     colors = ButtonDefaults.buttonColors(
@@ -465,6 +474,68 @@ fun ProviderSettingsSheet(
                 }
             }
         }
+    }
+}
+
+// Bound to one settings sheet. Temporary edits can return to the original address
+// without either losing its credentials or exposing them to another origin.
+internal class ProviderDestinationsDraft {
+    private val pairing = mutableMapOf<HttpUrl, Pair<String, String>>()
+    private val speechKeys = mutableMapOf<ProviderKind, Pair<String, String>>()
+    private val translationKeys = mutableMapOf<Pair<TranslationBackend, HttpUrl>, String>()
+    private val translationDestinations = mutableMapOf<TranslationBackend, Pair<String, String>>()
+
+    fun withSpeechProvider(draft: ProviderModalState, provider: ProviderKind): ProviderModalState {
+        if (draft.draftProvider.tier == ComputeTier.CLOUD_REALTIME) {
+            speechKeys[draft.draftProvider] = draft.draftCloudApiKey to draft.draftCloudAppKey
+        }
+        val keys = speechKeys[provider]
+        return draft.copy(draftProvider = provider, draftCloudApiKey = keys?.first.orEmpty(),
+            draftCloudAppKey = keys?.second.orEmpty(), validationError = null)
+    }
+
+    fun withDaemonAddress(draft: ProviderModalState, url: String): ProviderModalState {
+        HoloVoiceDaemonClient.credentialOrigin(draft.draftDaemonUrl)?.let {
+            pairing[it] = draft.draftPairingToken to draft.draftPairingCode
+        }
+        val credentials = HoloVoiceDaemonClient.credentialOrigin(url)?.let(pairing::get)
+        return draft.copy(draftDaemonUrl = url, draftPairingToken = credentials?.first.orEmpty(),
+            draftPairingCode = credentials?.second.orEmpty(), validationError = null)
+    }
+
+    fun withTranslationAddress(draft: ProviderModalState, url: String): ProviderModalState =
+        changeTranslation(draft, draft.draftTranslationBackend, url, draft.draftTranslationModel)
+
+    fun withTranslationBackend(draft: ProviderModalState, backend: TranslationBackend): ProviderModalState {
+        translationDestinations[draft.draftTranslationBackend] = draft.draftTranslationEndpoint to draft.draftTranslationModel
+        val (endpoint, model) = translationDestinations[backend] ?: when (backend) {
+            TranslationBackend.AUTO, TranslationBackend.LOCAL_LLM -> ClausePrefixTranslator.DEFAULT_LOCAL_LLM_URL to ClausePrefixTranslator.DEFAULT_LOCAL_MODEL
+            TranslationBackend.OPENAI -> ClausePrefixTranslator.DEFAULT_OPENAI_CHAT_URL to ClausePrefixTranslator.DEFAULT_OPENAI_MODEL
+            TranslationBackend.DOUBAO -> ClausePrefixTranslator.DEFAULT_DOUBAO_ARK_URL to ClausePrefixTranslator.DEFAULT_DOUBAO_MODEL
+            TranslationBackend.DEEPL -> ClausePrefixTranslator.DEFAULT_DEEPL_PRO_URL to "deepl"
+            TranslationBackend.CUSTOM -> draft.draftTranslationEndpoint to draft.draftTranslationModel
+            TranslationBackend.OFF -> "" to ""
+        }
+        return changeTranslation(draft, backend, endpoint, model)
+    }
+
+    fun withTranslationKey(draft: ProviderModalState, key: String): ProviderModalState {
+        // DeepL Free keys use a separate official host. Respect manually configured proxies.
+        val knownDeepL = draft.draftTranslationEndpoint == ClausePrefixTranslator.DEFAULT_DEEPL_PRO_URL ||
+            draft.draftTranslationEndpoint == ClausePrefixTranslator.DEFAULT_DEEPL_FREE_URL
+        val endpoint = if (draft.draftTranslationBackend == TranslationBackend.DEEPL && knownDeepL) {
+            if (key.trim().endsWith(":fx")) ClausePrefixTranslator.DEFAULT_DEEPL_FREE_URL else ClausePrefixTranslator.DEFAULT_DEEPL_PRO_URL
+        } else draft.draftTranslationEndpoint
+        return draft.copy(draftTranslationEndpoint = endpoint, draftTranslationApiKey = key)
+    }
+
+    private fun changeTranslation(draft: ProviderModalState, backend: TranslationBackend, url: String, model: String): ProviderModalState {
+        HoloVoiceDaemonClient.credentialOrigin(draft.draftTranslationEndpoint)?.let {
+            translationKeys[draft.draftTranslationBackend to it] = draft.draftTranslationApiKey
+        }
+        val key = HoloVoiceDaemonClient.credentialOrigin(url)?.let { translationKeys[backend to it] }
+        return draft.copy(draftTranslationBackend = backend, draftTranslationEndpoint = url,
+            draftTranslationModel = model, draftTranslationApiKey = key.orEmpty(), validationError = null)
     }
 }
 
@@ -498,8 +569,8 @@ fun PhoneCompanionQrSheet(
     val qrTarget = state.phoneCompanionPairingUrl
     Box(modifier = Modifier.fillMaxSize().background(HoloVoiceTokens.GlassGalgameArc).padding(24.dp),
         contentAlignment = Alignment.Center) {
-        Column(modifier = Modifier.widthIn(max = 640.dp).clip(RoundedCornerShape(24.dp))
-            .background(HoloVoiceTokens.GlassModalSurface).padding(28.dp),
+        Column(modifier = Modifier.widthIn(max = 640.dp).spatialGlass(RoundedCornerShape(24.dp), HoloVoiceTokens.GlassModalSurface, 5.dp)
+            .verticalScroll(rememberScrollState()).padding(28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.companion_title), modifier = Modifier.weight(1f),
@@ -514,10 +585,12 @@ fun PhoneCompanionQrSheet(
                 Text(stringResource(R.string.companion_no_web),
                     style = HoloVoiceTokens.TranslationBody, color = HoloVoiceTokens.TextSecondary)
             }
-            if (state.sessionRequested && state.activeComputeTier == ComputeTier.PHONE_COMPANION) {
-                state.phoneCompanionEndpoint?.let {
-                    Text(stringResource(R.string.companion_native_endpoint, it), style = HoloVoiceTokens.MetadataLabel,
-                        color = HoloVoiceTokens.TextMetadata)
+            HoloVoiceDaemonClient.phoneReceiverAddress(state.phoneCompanionEndpoint)?.let { address ->
+                Text(stringResource(R.string.companion_native_endpoint, address), style = HoloVoiceTokens.MetadataLabel,
+                    color = HoloVoiceTokens.TextMetadata)
+                if (!state.sessionRequested || state.activeComputeTier != ComputeTier.PHONE_COMPANION) {
+                    Text(stringResource(R.string.companion_receiver_start_hint), style = HoloVoiceTokens.MetadataLabel,
+                        color = HoloVoiceTokens.TextSecondary)
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

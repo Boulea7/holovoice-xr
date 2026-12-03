@@ -169,6 +169,9 @@ object RuntimeStrings {
     fun translatorDisabled(): String =
         if (isChinese()) "双语翻译已关闭" else "Translation disabled"
 
+    fun invalidTranslationEndpoint(): String =
+        if (isChinese()) "请输入 HTTP 或 HTTPS 翻译服务地址。" else "Enter an HTTP or HTTPS translation endpoint."
+
     fun translatorApiKeyRequired(backend: TranslationBackend): String =
         if (isChinese()) "请为 ${backend.labelZh} 填写 API Key" else "API key required for ${backend.labelEn}"
 

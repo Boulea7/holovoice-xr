@@ -13,6 +13,7 @@ import dev.holovoice.xr.model.SpatialAnchor3D
 import dev.holovoice.xr.model.TranslationBackend
 import dev.holovoice.xr.model.VoiceprintStage
 import dev.holovoice.xr.ui.micLevelFraction
+import dev.holovoice.xr.state.HoloVoiceController
 import dev.holovoice.xr.state.CaptionStateMachine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -24,6 +25,40 @@ import org.junit.Test
 class CaptionStateMachineTest {
 
     private val machine = CaptionStateMachine()
+
+    @Test
+    fun startingCaptionsWithDeniedPermissionRequestsItAndLeavesTheMicrophoneClosed() {
+        val controller = HoloVoiceController()
+        controller.onPermissionsUpdated(micGranted = false, cameraGranted = false)
+        var requests = 0
+        controller.startCaptions {
+            requests++
+            true
+        }
+        controller.onMicrophonePermissionResult(false)
+        assertEquals(1, requests)
+        assertEquals(ConnectionStatus.PERMISSION_REQUIRED, controller.state.value.connectionStatus)
+        assertFalse(controller.state.value.sessionRequested)
+        assertFalse(controller.state.value.micStreaming)
+    }
+
+    @Test
+    fun silentAndFailedEnrollmentClearTheLiveLevelWithoutEndingPhoneCaptions() {
+        val phone = machine.initialState().copy(
+            activeComputeTier = ComputeTier.PHONE_COMPANION,
+            sessionRequested = true,
+            phoneCompanionConnected = true,
+            phoneAudioReceived = true,
+        )
+        val recording = machine.startVoiceprintRecording(phone)
+        val silent = machine.updateVoiceprintProgress(recording, 0L, 0f, false)
+        assertEquals(listOf(0f), silent.voiceprintModal.waveformSamples)
+        val failed = machine.failVoiceprintEnrollment(silent, "Headset microphone unavailable")
+        assertEquals(VoiceprintStage.IDLE, failed.voiceprintModal.stage)
+        assertTrue(failed.voiceprintModal.waveformSamples.isEmpty())
+        assertTrue(failed.sessionRequested && failed.phoneCompanionConnected && failed.phoneAudioReceived)
+        assertFalse(failed.micStreaming)
+    }
 
     @Test
     fun microphoneMeterShowsSilenceAndTracksMeasuredRms() {

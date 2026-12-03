@@ -27,6 +27,7 @@ ROOT = f"/data/local/tmp/holovoice-offline-mt-{BUILD}"
 SERVER = ROOT + "/llama-server"
 MODEL_REPO = f"https://huggingface.co/tencent/{MODEL}-GGUF/resolve/265b2e615a7dc9b06c435dc878829ad99a512ba2"
 MODEL_URL = f"{MODEL_REPO}/{WEIGHTS}"
+MODEL_LICENSE_URL = f"{MODEL_REPO}/License.txt"
 RUNTIME_URL = f"https://github.com/ggml-org/llama.cpp/releases/download/{BUILD}/{ARCHIVE}"
 LIBRARIES = {"llama-server", "libllama-common.so", "libllama-server-impl.so",
              "libllama.so", "libmtmd.so", "libggml.so", "libggml-base.so"}
@@ -99,7 +100,7 @@ class Headset:
 
 def install_licenses(headset, cache):
     notices = {
-        "LICENSE.model.txt": (f"{MODEL_REPO}/License.txt",
+        "LICENSE.model.txt": (MODEL_LICENSE_URL,
                               "d7d9db858500ac9073f4b5decef8e208454357226f535f65079ce4376047569f"),
         "LICENSE.runtime.txt": (f"https://raw.githubusercontent.com/ggml-org/llama.cpp/{BUILD}/LICENSE",
                                 "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d"),
@@ -113,7 +114,23 @@ def install_licenses(headset, cache):
             headset.shell(verify)
 
 
-def setup(headset, cache):
+def confirm_model_license(accepted):
+    notice = ("Tencent's HY Community License excludes the European Union, the United Kingdom, "
+              f"and South Korea. Review the terms at {MODEL_LICENSE_URL}")
+    print(notice, file=sys.stderr, flush=True)
+    if accepted:
+        return
+    if not sys.stdin.isatty():
+        raise ValueError("For an eligible installation, review the license and pass --accept-model-license.")
+    try:
+        answer = input("Do you accept the terms and confirm your use is within the licensed territory? [y/N] ")
+    except EOFError:
+        answer = ""
+    if answer.strip().lower() not in {"y", "yes"}:
+        raise ValueError("Installation cancelled before the download.")
+
+
+def setup(headset, cache, *, accept_license=False):
     if headset.shell(f"test -e {ROOT}", check=False).returncode == 0:
         result = headset.shell(f"cd {ROOT} && echo '{MANIFEST_SHA}  SHA256SUMS' | sha256sum -c - >/dev/null"
                                " && sha256sum -c SHA256SUMS >/dev/null",
@@ -122,6 +139,7 @@ def setup(headset, cache):
             raise ValueError("Existing install differs from its manifest. No files overwritten.")
         print("Existing translation files verified.")
         return
+    confirm_model_license(accept_license)
     if "arm64-v8a" not in headset.shell("getprop ro.product.cpu.abilist").stdout.strip().split(","):
         raise ValueError("This build requires an ARM64 Android headset.")
     available_kib = int(headset.shell("df -Pk /data").stdout.splitlines()[-1].split()[3])
@@ -157,7 +175,7 @@ def setup(headset, cache):
                            check=True, timeout=900)
             headset.shell(f"cd {stage} && chmod 700 llama-server && sha256sum -c SHA256SUMS >/dev/null",
                           timeout=180)
-            headset.shell(f"mv -Tn {stage} {ROOT} && cd {ROOT} && echo '{MANIFEST_SHA}  SHA256SUMS' | sha256sum -c - >/dev/null")
+            headset.shell(f"toybox mv -Tn {stage} {ROOT} && cd {ROOT} && echo '{MANIFEST_SHA}  SHA256SUMS' | sha256sum -c - >/dev/null")
         finally:
             # Clean only fixed files that this invocation put in its private staging directory.
             names = " ".join(files)
@@ -196,9 +214,11 @@ def start(headset):
     if not own_pid.isascii() or not own_pid.isdigit():
         raise ValueError("No process ID was reported by the headset.")
     for _ in range(45):
-        if headset.pid() != own_pid:
+        current = headset.pid()
+        if current is not None and current != own_pid:
             break
-        if headset.ready() and headset.pid() == own_pid:
+        # nohup can publish its PID before it execs the managed server binary.
+        if current == own_pid and headset.ready() and headset.pid() == own_pid:
             print("Ready on the headset at 127.0.0.1:8080.")
             return
         time.sleep(1)
@@ -224,13 +244,15 @@ def stop(headset):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["setup", "start", "status", "stop"])
+    parser.add_argument("--accept-model-license", action="store_true",
+                        help="For new setup only: confirm Tencent's terms and that your location/use is eligible.")
     parser.add_argument("--serial", default=os.environ.get("ANDROID_SERIAL") or os.environ.get("ADB_SERIAL"))
     parser.add_argument("--cache-dir", type=Path, default=Path.home() / ".cache/holovoice-models/translator")
     options = parser.parse_args()
     headset = Headset(options.serial)
     if options.action == "setup":
         cache = options.cache_dir.expanduser()
-        setup(headset, cache)
+        setup(headset, cache, accept_license=options.accept_model_license)
         install_licenses(headset, cache)
     elif options.action == "start":
         start(headset)

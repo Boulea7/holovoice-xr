@@ -24,6 +24,7 @@ export interface Translations {
   providerShort: Record<ProviderId, string>
   anchoringModes: Record<AnchoringMode, string>
   setupTitle: string
+  setupInstructions: string
   setupSubtitle: string
   setupStep1Title: string
   setupStep1Cmd: string
@@ -143,15 +144,15 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       peripheral_hud: '底部跟随',
     },
     setupTitle: '连接 HoloVoice 实时语音引擎',
-    setupSubtitle:
-      '本端不显示虚构演示字幕。请连接 Mac/本机 holovoice-daemon（默认 :9488）或佩戴 PICO Space Pro 使用端侧离线模型。',
+    setupInstructions: '连接步骤',
+    setupSubtitle: '连接到电脑上的语音引擎后，就能开启麦克风查看字幕。',
     setupStep1Title: '1. 启动本机或 Mac 语音引擎',
-    setupStep1Cmd: './engine/holovoice-daemon --provider local --addr 127.0.0.1:9488',
+    setupStep1Cmd: 'cd engine && go run ./cmd/holovoice-daemon --listen 127.0.0.1:9488',
     setupStep2Title: '2. 允许浏览器麦克风或连接头显隧道',
     setupStep2Desc: '在下方开启真实 AudioWorklet 16kHz 收音，或通过无线 ADB 隧道接入 PICO Space Pro。',
     setupStep3Title: '3. 声纹识别与多模式 3D 锚定',
     setupStep3Desc: '说话人实时出现在空间卡片中，支持一键「记住声音」命名、注视钉选与圆桌 10/12/2 点位分配。',
-    setupConnectNow: '立即连接 :9488',
+    setupConnectNow: '连接语音引擎',
     setupOpenSettings: '配置引擎与令牌',
     listeningTitle: '引擎已就绪，正在等待真实人声',
     listeningSubtitle: '点击底部「开启收音」或直接对着麦克风说话，字幕将实时附着在说话人下方。',
@@ -267,15 +268,15 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       peripheral_hud: 'Follow HUD',
     },
     setupTitle: 'Connect to HoloVoice Live Speech Engine',
-    setupSubtitle:
-      'No fabricated demo subtitles are shown. Connect to your local/Mac holovoice-daemon (:9488) or run on-device offline ASR on PICO Space Pro.',
+    setupInstructions: 'Connection instructions',
+    setupSubtitle: 'Connect to the speech engine on your computer to start the microphone and read captions.',
     setupStep1Title: '1. Start local or Mac speech daemon',
-    setupStep1Cmd: './engine/holovoice-daemon --provider local --addr 127.0.0.1:9488',
+    setupStep1Cmd: 'cd engine && go run ./cmd/holovoice-daemon --listen 127.0.0.1:9488',
     setupStep2Title: '2. Grant real microphone or pair headset tunnel',
     setupStep2Desc: 'Enable live 16kHz AudioWorklet capture below or stream from PICO Space Pro.',
     setupStep3Title: '3. Diarization & Multi-Mode 3D Anchoring',
     setupStep3Desc: 'Live speakers appear automatically with 1-click voice naming, Gaze-Pin, and 10/12/2 o’clock Seat Map.',
-    setupConnectNow: 'Connect :9488 Now',
+    setupConnectNow: 'Connect to engine',
     setupOpenSettings: 'Configure Engine & Token',
     listeningTitle: 'Engine Connected — Listening for Live Speech',
     listeningSubtitle: 'Start microphone capture or speak naturally; bilingual captions anchor beneath each speaker.',

@@ -39,6 +39,8 @@
     <string name="perm_subtitle">HoloVoice XR runs 100% real speech recognition with zero demo simulations. Grant Microphone for live captions, and optional Camera for face-anchored MR placement.</string>
     <string name="perm_grant_mic">Enable microphone</string>
     <string name="perm_grant_camera">Use camera for speaker placement</string>
+    <string name="perm_system_settings">App permissions and notifications</string>
+    <string name="perm_access_disabled_hint">Permission is off. Try again or choose App permissions and notifications in settings.</string>
     <string name="perm_mic_granted">Microphone Granted</string>
     <string name="perm_camera_granted">Camera Face Anchor Ready</string>
     <string name="perm_camera_optional_hint">Camera off? Gaze-Pin WorldAnchor &amp; Radial Seat Map are always ready.</string>
@@ -158,6 +160,8 @@
     <string name="provider_hide_details">Hide connection and audio settings</string>
     <string name="provider_pairing_code">Pairing code</string>
     <string name="provider_cloud_key">Direct speech API key (optional)</string>
+    <string name="provider_cloud_app_key">Doubao app key</string>
+    <string name="provider_custom_endpoint_required">Enter an HTTP or HTTPS translation endpoint.</string>
     <string name="provider_translation_key">Translation API key</string>
     <string name="provider_translation_model">Translation model</string>
     <string name="provider_translation_service">Translation service</string>
@@ -166,6 +170,7 @@
     <string name="companion_no_web">To use a phone browser, enter a reachable HTTPS address for your paired computer in Speech and translation. A native microphone app can use the headset receiver directly.</string>
     <string name="companion_native_endpoint">Native microphone app address: %1$s</string>
     <string name="companion_use">Use phone microphone</string>
+    <string name="companion_receiver_start_hint">Select Use phone microphone to start the headset receiver.</string>
     <string name="caption_direction_left">On your left</string>
     <string name="caption_direction_right">On your right</string>
     <string name="caption_direction_front">In front of you</string>
