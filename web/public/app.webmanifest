@@ -1,6 +1,9 @@
 {
   "name": "HoloVoice XR — Spatial Captions",
   "short_name": "HoloVoice XR",
+  "icons": [
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
   "description": "Spatial per-speaker live subtitles, Galgame MR narrative captions, and Feishu-calm meeting transcripts for PICO Space Pro.",
   "start_url": "/",
   "display": "standalone",

@@ -436,15 +436,19 @@ const companionPageHTML = `<!doctype html>
     const urlCode = qs.get("code");
     const urlName = qs.get("speaker_name") || qs.get("name");
     if (urlName) $("speakerName").value = urlName;
-    if (urlCode) {
+    if (urlCode !== null) {
       const cleanUrl = new URL(location.href);
       cleanUrl.searchParams.delete("code");
       history.replaceState(null, "", cleanUrl);
       $("pairCode").value = urlCode;
-      if (/^\d{6}$/.test(urlCode)) claimCode(urlCode);
-      else { pairingError = "invalid"; renderConnection(); }
+    }
+    if (urlCode && /^\d{6}$/.test(urlCode)) {
+      claimCode(urlCode);
     } else if (bearerToken) {
       connectWS();
+    } else if (urlCode !== null) {
+      pairingError = "invalid";
+      renderConnection();
     }
   </script>
 </body>

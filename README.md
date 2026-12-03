@@ -120,6 +120,10 @@ The camera path estimates face position from Camera2 results and correlates mout
 
 The top control switches between captions, dialogue and transcript. Options contains speech and translation settings, voice enrollment, phone input, a detached transcript, and the full-space view. The transcript can be searched and exported as SRT, WebVTT or Markdown. The interface follows the system language with Chinese and English resources.
 
+### 4. Launcher artwork
+
+The native launcher uses the blue rings, three sound bars and white caption bubble first shipped in v0.1.0 and featured on the v0.2.0 release banner. Android builds the adaptive icon from the same three PICO layers. The WebSpatial client uses its original four-color sound bars for the browser tab and installed web app. [Original artwork](https://github.com/Boulea7/holovoice-xr/tree/499b48273fd64f465167aead9047a312deada113/android/app/src/main/res/drawable) · [Release banner](./android/assets/banner-square-1024x1024.png) · [Web icon](./web/public/favicon.svg)
+
 ---
 
 ## Repository Structure / 仓库目录
