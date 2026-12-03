@@ -249,6 +249,7 @@ data class CaptionSegment(
     val computeTier: ComputeTier = ComputeTier.ON_DEVICE_OFFLINE,
     val sourceRole: String? = null,
     val translatedPartial: Boolean = false,
+    val retainedAtStop: Boolean = false,
 )
 
 enum class ConnectionStatus {

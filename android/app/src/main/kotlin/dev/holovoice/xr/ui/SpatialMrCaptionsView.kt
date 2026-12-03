@@ -3,13 +3,14 @@ package dev.holovoice.xr.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,16 +32,29 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.BiasAbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.ButtonDefaults
 import com.pico.spatial.ui.design.Text
 import dev.holovoice.xr.R
 import dev.holovoice.xr.model.CaptionSegment
+import dev.holovoice.xr.model.ComputeTier
 import dev.holovoice.xr.model.ConnectionStatus
 import dev.holovoice.xr.model.FovVisibility
 import dev.holovoice.xr.model.SpeakerProfile
@@ -49,8 +63,8 @@ import dev.holovoice.xr.spatial.AnchoringMode
 import dev.holovoice.xr.spatial.FaceTrackingSensorState
 import dev.holovoice.xr.spatial.RadialSeatPreset
 import dev.holovoice.xr.state.HoloVoiceUiState
-import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.log10
 
 /**
  * Mode 1 — Real Production Spatial Speaker-Anchored MR Mode:
@@ -69,21 +83,25 @@ fun SpatialMrCaptionsView(
     state: HoloVoiceUiState,
     anchoringMode: AnchoringMode,
     faceSensorState: FaceTrackingSensorState,
-    detectedFaceCount: Int,
     onSelectAnchoringMode: (AnchoringMode) -> Unit,
     onPinSpeaker: (String) -> Unit,
     onUnpinSpeaker: (String) -> Unit,
     onAssignRadialSeat: (String, RadialSeatPreset) -> Unit,
     onRenameSpeakerQuick: (String, String) -> Unit,
     onFocusSpeaker: (String) -> Unit,
-    onRequestMicPermission: () -> Unit,
-    onRequestCameraPermission: () -> Unit,
+    onCapture: () -> Unit,
     onOpenProviders: () -> Unit,
     onRefreshModels: () -> Unit,
     isFullStage: Boolean = false,
 ) {
     val haptics = rememberHoloVoiceHaptics()
-    val interlocutors = state.activeInterlocutors
+    if (state.headlineCaption == null) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CaptionWelcome(state, onCapture, onOpenProviders, onRefreshModels, isFullStage)
+        }
+        return
+    }
+    val interlocutors = state.activeInterlocutors.filter { state.latestCaptionForSpeaker(it.id) != null }
     val inFovSpeakers = if (anchoringMode == AnchoringMode.PERIPHERAL_HUD) {
         interlocutors
     } else {
@@ -115,99 +133,42 @@ fun SpatialMrCaptionsView(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin),
     ) {
-        // Multi-Mode 3D Anchoring Selector Strip (zero manual -24°/+24° yaw simulation buttons!)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin),
-        ) {
-            val modeTabs = listOf(
-                AnchoringMode.AUTO_FACE_STAGE to R.string.anchor_mode_face,
-                AnchoringMode.GAZE_PIN to R.string.anchor_mode_gaze,
-                AnchoringMode.RADIAL_SEAT_MAP to R.string.anchor_mode_seat,
-                AnchoringMode.PERIPHERAL_HUD to R.string.anchor_mode_hud,
-            )
-            modeTabs.forEach { (mode, labelRes) ->
-                val selected = anchoringMode == mode
-                val containerColor by animateColorAsState(
-                    targetValue = if (selected) HoloVoiceTokens.SelfSkyContainer else HoloVoiceTokens.SlateGlassChip,
-                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                    label = "anchorTabBg",
-                )
-                val contentColor by animateColorAsState(
-                    targetValue = if (selected) HoloVoiceTokens.SelfSky else HoloVoiceTokens.ChipTextLight,
-                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                    label = "anchorTabFg",
-                )
-                Button(
-                    onClick = { onSelectAnchoringMode(mode) },
-                    modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
-                    size = ButtonDefaults.Regular,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = containerColor,
-                        contentColor = contentColor,
-                    ),
-                ) {
-                    Text(
-                        text = stringResource(labelRes),
-                        style = HoloVoiceTokens.MetadataLabel,
-                        maxLines = 1,
-                    )
+        var editingPlacement by remember { mutableStateOf(false) }
+        if (interlocutors.isNotEmpty()) {
+            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                CaptionButton(R.string.caption_placement, { editingPlacement = !editingPlacement })
+                if (editingPlacement) {
+                    listOf(AnchoringMode.AUTO_FACE_STAGE to R.string.anchor_mode_face,
+                        AnchoringMode.GAZE_PIN to R.string.anchor_mode_gaze,
+                        AnchoringMode.RADIAL_SEAT_MAP to R.string.anchor_mode_seat,
+                        AnchoringMode.PERIPHERAL_HUD to R.string.anchor_mode_hud).forEach { (mode, label) ->
+                        CaptionButton(label, {
+                            onSelectAnchoringMode(mode)
+                            editingPlacement = mode == AnchoringMode.RADIAL_SEAT_MAP
+                        }, primary = mode == anchoringMode, isSelected = mode == anchoringMode)
+                    }
+                } else if (anchoringMode == AnchoringMode.AUTO_FACE_STAGE) {
+                    val label = when {
+                        !state.cameraPermissionGranted -> R.string.face_status_perm
+                        faceSensorState == FaceTrackingSensorState.ACTIVE_STAGE -> R.string.face_status_active
+                        else -> R.string.face_status_fallback
+                    }
+                    Text(stringResource(label), style = HoloVoiceTokens.MetadataLabel, color = HoloVoiceTokens.TextSecondary)
                 }
-            }
-
-            Spacer(modifier = Modifier.weight(1f))
-
-            // Truthful sensor status badge
-            val faceStatusRes = when {
-                !state.cameraPermissionGranted -> R.string.face_status_perm
-                faceSensorState == FaceTrackingSensorState.ACTIVE_STAGE -> R.string.face_status_active
-                else -> R.string.face_status_fallback
-            }
-            val faceBadgeText = if (faceSensorState == FaceTrackingSensorState.ACTIVE_STAGE && detectedFaceCount > 0) {
-                "${stringResource(faceStatusRes)} ($detectedFaceCount)"
-            } else {
-                stringResource(faceStatusRes)
-            }
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(HoloVoiceTokens.PillCorner))
-                    .background(HoloVoiceTokens.SlateGlassChip)
-                    .border(1.dp, HoloVoiceTokens.GlassBorder, RoundedCornerShape(HoloVoiceTokens.PillCorner))
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (faceSensorState == FaceTrackingSensorState.ACTIVE_STAGE) HoloVoiceTokens.LiveEmerald
-                            else HoloVoiceTokens.SelfSky,
-                        ),
-                )
-                Text(
-                    text = faceBadgeText,
-                    style = HoloVoiceTokens.MetadataLabel,
-                    color = HoloVoiceTokens.ChipTextLight,
-                    maxLines = 1,
-                )
             }
         }
 
         // Quick Radial Seat Map Panel (9 / 10 / 12 / 2 / 3 o'clock meeting assignment)
         AnimatedVisibility(
-            visible = anchoringMode == AnchoringMode.RADIAL_SEAT_MAP && interlocutors.isNotEmpty(),
+            visible = editingPlacement && anchoringMode == AnchoringMode.RADIAL_SEAT_MAP && interlocutors.isNotEmpty(),
             enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)),
             exit = fadeOut(spring(stiffness = Spring.StiffnessMedium)),
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(HoloVoiceTokens.InnerCorner))
-                    .background(HoloVoiceTokens.GlassSurfaceElevated)
-                    .border(1.dp, HoloVoiceTokens.GlassBorderActive, RoundedCornerShape(HoloVoiceTokens.InnerCorner))
+                    .spatialGlass(RoundedCornerShape(HoloVoiceTokens.InnerCorner), HoloVoiceTokens.GlassSurfaceElevated, 3.dp)
                     .padding(horizontal = 18.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin),
             ) {
@@ -230,7 +191,7 @@ fun SpatialMrCaptionsView(
                 }
 
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin),
                 ) {
@@ -239,7 +200,10 @@ fun SpatialMrCaptionsView(
                         val accent = HoloVoiceTokens.parseSpeakerColor(spk.colorHex)
                         Button(
                             onClick = { selectedSeatSpeakerId = spk.id },
-                            modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
+                            modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin)
+                                .spatialGlass(RoundedCornerShape(HoloVoiceTokens.PillCorner),
+                                    if (picked) HoloVoiceTokens.SelfSkyContainer else HoloVoiceTokens.GlassSurface)
+                                .semantics { selected = picked },
                             size = ButtonDefaults.Small,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = if (picked) accent.copy(alpha = 0.28f) else HoloVoiceTokens.SlateGlassChip,
@@ -267,10 +231,13 @@ fun SpatialMrCaptionsView(
                                     onAssignRadialSeat(activeSeatSpeaker.id, preset)
                                     haptics.confirmAction()
                                 },
-                                modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
+                                modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin)
+                                    .spatialGlass(RoundedCornerShape(HoloVoiceTokens.PillCorner),
+                                        if (isCurrent) HoloVoiceTokens.SelfSkyContainer else HoloVoiceTokens.GlassSurface)
+                                    .semantics { selected = isCurrent },
                                 size = ButtonDefaults.Small,
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (isCurrent) HoloVoiceTokens.SelfSkyContainer else HoloVoiceTokens.SlateGlassChip,
+                                    containerColor = Color.Transparent,
                                     contentColor = if (isCurrent) HoloVoiceTokens.SelfSky else HoloVoiceTokens.ChipTextLight,
                                 ),
                             ) {
@@ -282,303 +249,189 @@ fun SpatialMrCaptionsView(
             }
         }
 
-        // Spatial Field Stage: Permission Gate / Offline Model Guide / Anchored Speaker Bilingual Cards
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(HoloVoiceTokens.OuterCorner))
-                .background(if (isFullStage) HoloVoiceTokens.GlassSurfaceSubtle else HoloVoiceTokens.GlassSurface)
-                .border(1.dp, HoloVoiceTokens.GlassBorder, RoundedCornerShape(HoloVoiceTokens.OuterCorner))
+                .background(if (isFullStage) Color.Transparent else HoloVoiceTokens.GlassSurface)
                 .padding(20.dp),
         ) {
-            when {
-                !state.micPermissionGranted -> {
-                    PermissionOnboardingCard(
-                        micGranted = state.micPermissionGranted,
-                        cameraGranted = state.cameraPermissionGranted,
-                        onGrantMic = onRequestMicPermission,
-                        onGrantCamera = onRequestCameraPermission,
-                        modifier = Modifier.align(Alignment.Center),
+            if (interlocutors.isNotEmpty()) {
+                val sortedVisible = inFovSpeakers.sortedBy { state.projections[it.id]?.relativeAzimuthDeg ?: 0f }
+                val card: @Composable (SpeakerProfile, Modifier) -> Unit = { speaker, placement ->
+                    SpeakerAnchorCaptionCard(
+                        speaker = speaker,
+                        projection = state.projections[speaker.id],
+                        caption = state.latestCaptionForSpeaker(speaker.id),
+                        bilingualEnabled = state.providerConfig.bilingualEnabled,
+                        onPinHere = { onPinSpeaker(speaker.id); haptics.confirmAction() },
+                        onUnpin = { onUnpinSpeaker(speaker.id) },
+                        onRenameQuick = { name -> onRenameSpeakerQuick(speaker.id, name); haptics.confirmAction() },
+                        modifier = placement,
                     )
                 }
-
-                state.connectionStatus == ConnectionStatus.ON_DEVICE_MODELS_MISSING && interlocutors.isEmpty() -> {
-                    ModelsMissingGuideCard(
-                        missingCount = state.missingModels.size,
-                        onOpenProviders = onOpenProviders,
-                        onRefreshModels = onRefreshModels,
-                        modifier = Modifier.align(Alignment.Center),
-                    )
-                }
-
-                interlocutors.isEmpty() -> {
-                    ListeningReadyEmptyCard(
-                        cameraGranted = state.cameraPermissionGranted,
-                        onGrantCamera = onRequestCameraPermission,
-                        modifier = Modifier.align(Alignment.Center),
-                    )
-                }
-
-                else -> {
-                    val sortedVisible = inFovSpeakers.sortedBy { state.projections[it.id]?.relativeAzimuthDeg ?: 0f }
-                    val alignment = if (anchoringMode == AnchoringMode.PERIPHERAL_HUD) {
-                        Alignment.BottomCenter
-                    } else {
-                        Alignment.Center
+                if (isFullStage && anchoringMode != AnchoringMode.PERIPHERAL_HUD) {
+                    // Show the current speaker near their projected position without stacking cards over other faces.
+                    sortedVisible.maxByOrNull { it.lastSpokeMs }?.let { speaker ->
+                        val projection = state.projections[speaker.id]
+                        val alignment = BiasAbsoluteAlignment(
+                            (projection?.normalizedX ?: 0.5f) * 2 - 1,
+                            (projection?.normalizedY ?: 0.6f) * 2 - 1,
+                        )
+                        card(speaker, Modifier.align(alignment).widthIn(max = 420.dp))
                     }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .align(alignment),
+                } else {
+                    val alignment = if (anchoringMode == AnchoringMode.PERIPHERAL_HUD) Alignment.BottomCenter else Alignment.Center
+                    Row(modifier = Modifier.fillMaxWidth().align(alignment),
                         horizontalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin, Alignment.CenterHorizontally),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (sortedVisible.isEmpty()) {
-                            Text(
-                                text = "${stringResource(R.string.spatial_off_fov_left)} / ${stringResource(R.string.spatial_off_fov_right)}",
-                                style = HoloVoiceTokens.TranslationBody,
-                                color = HoloVoiceTokens.TextSecondary,
-                            )
-                        } else {
-                            sortedVisible.take(3).forEach { speaker ->
-                                SpeakerAnchorCaptionCard(
-                                    speaker = speaker,
-                                    projection = state.projections[speaker.id],
-                                    caption = state.latestCaptionForSpeaker(speaker.id),
-                                    bilingualEnabled = state.providerConfig.bilingualEnabled,
-                                    onPinHere = {
-                                        onPinSpeaker(speaker.id)
-                                        haptics.confirmAction()
-                                    },
-                                    onUnpin = { onUnpinSpeaker(speaker.id) },
-                                    onRenameQuick = { newName ->
-                                        onRenameSpeakerQuick(speaker.id, newName)
-                                        haptics.confirmAction()
-                                    },
-                                    modifier = Modifier.weight(1f, fill = false),
-                                )
-                            }
-                        }
+                        verticalAlignment = Alignment.CenterVertically) {
+                        sortedVisible.take(3).forEach { speaker -> card(speaker, Modifier.weight(1f, fill = false)) }
                     }
+                }
 
-                    // Left off-FoV directional chevron
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = offLeftSpeakers.isNotEmpty(),
-                        enter = fadeIn(),
-                        exit = fadeOut(),
-                        modifier = Modifier.align(Alignment.CenterStart),
-                    ) {
-                        val primary = offLeftSpeakers.maxByOrNull { it.lastSpokeMs } ?: return@AnimatedVisibility
-                        PeripheralEdgeChevron(
-                            speaker = primary,
-                            projection = state.projections[primary.id],
-                            isLeft = true,
-                            onTurnToSpeaker = { onFocusSpeaker(primary.id) },
-                        )
-                    }
+                // Left off-FoV directional chevron
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = offLeftSpeakers.isNotEmpty(),
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier.align(Alignment.CenterStart),
+                ) {
+                    val primary = offLeftSpeakers.maxByOrNull { it.lastSpokeMs } ?: return@AnimatedVisibility
+                    PeripheralEdgeChevron(
+                        speaker = primary,
+                        projection = state.projections[primary.id],
+                        isLeft = true,
+                        onTurnToSpeaker = { onFocusSpeaker(primary.id) },
+                    )
+                }
 
-                    // Right off-FoV directional chevron
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = offRightSpeakers.isNotEmpty(),
-                        enter = fadeIn(),
-                        exit = fadeOut(),
-                        modifier = Modifier.align(Alignment.CenterEnd),
-                    ) {
-                        val primary = offRightSpeakers.maxByOrNull { it.lastSpokeMs } ?: return@AnimatedVisibility
-                        PeripheralEdgeChevron(
-                            speaker = primary,
-                            projection = state.projections[primary.id],
-                            isLeft = false,
-                            onTurnToSpeaker = { onFocusSpeaker(primary.id) },
-                        )
-                    }
+                // Right off-FoV directional chevron
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = offRightSpeakers.isNotEmpty(),
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                ) {
+                    val primary = offRightSpeakers.maxByOrNull { it.lastSpokeMs } ?: return@AnimatedVisibility
+                    PeripheralEdgeChevron(
+                        speaker = primary,
+                        projection = state.projections[primary.id],
+                        isLeft = false,
+                        onTurnToSpeaker = { onFocusSpeaker(primary.id) },
+                    )
                 }
             }
         }
 
         // Subtle Wearer ("ME") Lower-Peripheral Dock with smooth damped RMS meter
-        SelfDockedCompactPill(
-            selfSpeaker = state.selfSpeaker,
-            caption = state.latestCaptionForSpeaker(state.selfSpeaker.id),
-            bilingualEnabled = state.providerConfig.bilingualEnabled,
-            micRms = state.micRmsLevel,
-            vadActive = state.vadActive,
-        )
-    }
-}
-
-@Composable
-private fun PermissionOnboardingCard(
-    micGranted: Boolean,
-    cameraGranted: Boolean,
-    onGrantMic: () -> Unit,
-    onGrantCamera: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier
-            .widthIn(min = 520.dp, max = 680.dp)
-            .clip(RoundedCornerShape(HoloVoiceTokens.OuterCorner))
-            .background(HoloVoiceTokens.GlassSurfaceElevated)
-            .border(1.5.dp, HoloVoiceTokens.SelfSky.copy(alpha = 0.65f), RoundedCornerShape(HoloVoiceTokens.OuterCorner))
-            .padding(28.dp),
-        verticalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin),
-    ) {
-        Text(
-            text = stringResource(R.string.perm_title),
-            style = HoloVoiceTokens.TitleSpatial,
-            color = HoloVoiceTokens.TextPrimary,
-        )
-        Text(
-            text = stringResource(R.string.perm_subtitle),
-            style = HoloVoiceTokens.TranslationBody,
-            color = HoloVoiceTokens.TextSecondary,
-        )
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Button(
-                onClick = onGrantMic,
-                modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
-                size = ButtonDefaults.Regular,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = HoloVoiceTokens.PrimaryCtaContainer,
-                    contentColor = HoloVoiceTokens.PrimaryCtaContent,
-                ),
-                leadingIcon = { SpatialGlyph(iconRes = R.drawable.ic_hv_mic) },
-            ) {
-                Text(
-                    text = stringResource(if (micGranted) R.string.perm_mic_granted else R.string.perm_grant_mic),
-                    style = HoloVoiceTokens.NameplateLabel,
-                    maxLines = 1,
-                )
-            }
-            Button(
-                onClick = onGrantCamera,
-                modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
-                size = ButtonDefaults.Regular,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = HoloVoiceTokens.SlateGlassChip,
-                    contentColor = HoloVoiceTokens.ChipTextLight,
-                ),
-                leadingIcon = { SpatialGlyph(iconRes = R.drawable.ic_hv_camera) },
-            ) {
-                Text(
-                    text = stringResource(if (cameraGranted) R.string.perm_camera_granted else R.string.perm_grant_camera),
-                    style = HoloVoiceTokens.MetadataLabel,
-                    maxLines = 1,
-                )
-            }
+        state.latestCaptionForSpeaker(state.selfSpeaker.id)?.let { caption ->
+            val localInput = state.micStreaming && state.activeComputeTier != ComputeTier.PHONE_COMPANION
+            SelfDockedCompactPill(
+                selfSpeaker = state.selfSpeaker,
+                caption = caption,
+                bilingualEnabled = state.providerConfig.bilingualEnabled,
+                micRms = state.micRmsLevel.takeIf { localInput },
+                vadActive = localInput && state.vadActive,
+            )
         }
-        Text(
-            text = stringResource(R.string.perm_camera_optional_hint),
-            style = HoloVoiceTokens.MetadataLabel,
-            color = HoloVoiceTokens.TextMetadata,
-        )
     }
 }
 
 @Composable
-private fun ModelsMissingGuideCard(
-    missingCount: Int,
+private fun CaptionWelcome(
+    state: HoloVoiceUiState,
+    onCapture: () -> Unit,
     onOpenProviders: () -> Unit,
     onRefreshModels: () -> Unit,
-    modifier: Modifier = Modifier,
+    isFullStage: Boolean,
 ) {
+    val offline = state.activeComputeTier == ComputeTier.ON_DEVICE_OFFLINE
+    val missing = offline && !state.modelStatus.ready && !state.loadingModels
+    val failed = state.connectionStatus == ConnectionStatus.ERROR
+    val active = state.micStreaming || (state.sessionRequested && state.phoneAudioReceived)
+    val title = when {
+        missing -> R.string.spatial_models_missing_title
+        failed -> R.string.status_error
+        active -> R.string.spatial_waiting_title
+        state.sessionRequested && state.activeComputeTier == ComputeTier.PHONE_COMPANION -> R.string.caption_wait_phone
+        state.sessionRequested -> R.string.caption_starting
+        else -> R.string.spatial_mr_title
+    }
+    val detail = captionFeedback(state) ?: when {
+        missing -> stringResource(R.string.spatial_models_missing_hint)
+        active -> stringResource(R.string.spatial_waiting_subtitle)
+        state.sessionRequested -> captureSourceLabel(state)
+        else -> stringResource(R.string.caption_start_hint)
+    }
+    val tile = RoundedCornerShape(23.dp)
     Column(
-        modifier = modifier
-            .widthIn(min = 520.dp, max = 680.dp)
-            .clip(RoundedCornerShape(HoloVoiceTokens.OuterCorner))
-            .background(HoloVoiceTokens.GlassSurfaceElevated)
-            .border(1.5.dp, HoloVoiceTokens.AttentionAmber.copy(alpha = 0.65f), RoundedCornerShape(HoloVoiceTokens.OuterCorner))
-            .padding(28.dp),
-        verticalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin),
+        modifier = Modifier.widthIn(max = 590.dp)
+            .clip(RoundedCornerShape(28.dp))
+            .background(if (isFullStage) HoloVoiceTokens.GlassSurface else Color.Transparent)
+            .padding(horizontal = 28.dp, vertical = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        Box(
+            modifier = Modifier.size(80.dp)
+                .spatialGlass(tile, if (active) HoloVoiceTokens.LiveEmeraldContainer else HoloVoiceTokens.GlassSurface, 5.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            SpatialGlyph(
+                if (missing || failed) R.drawable.ic_hv_settings else R.drawable.ic_hv_mic,
+                tint = if (active) HoloVoiceTokens.LiveEmerald else HoloVoiceTokens.TextPrimary,
+                glyphSize = 37.dp,
+            )
+        }
+        Spacer(Modifier.height(2.dp))
         Text(
-            text = stringResource(R.string.spatial_models_missing_title),
-            style = HoloVoiceTokens.TitleSpatial,
-            color = HoloVoiceTokens.AttentionAmber,
+            stringResource(title), style = HoloVoiceTokens.TitleSpatial.copy(fontSize = 34.sp, lineHeight = 42.sp),
+            color = HoloVoiceTokens.TextPrimary, textAlign = TextAlign.Center,
         )
         Text(
-            text = "${stringResource(R.string.spatial_models_missing_hint)} ($missingCount)",
-            style = HoloVoiceTokens.TranslationBody,
-            color = HoloVoiceTokens.TextSecondary,
+            detail, style = HoloVoiceTokens.TranslationBody, color = HoloVoiceTokens.TextSecondary,
+            textAlign = TextAlign.Center, maxLines = 4,
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin)) {
-            Button(
-                onClick = onOpenProviders,
-                modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
-                size = ButtonDefaults.Regular,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = HoloVoiceTokens.PrimaryCtaContainer,
-                    contentColor = HoloVoiceTokens.PrimaryCtaContent,
-                ),
-                leadingIcon = { SpatialGlyph(iconRes = R.drawable.ic_hv_settings) },
-            ) {
-                Text(text = stringResource(R.string.action_providers), style = HoloVoiceTokens.NameplateLabel)
-            }
-            Button(
-                onClick = onRefreshModels,
-                modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
-                size = ButtonDefaults.Regular,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = HoloVoiceTokens.SlateGlassChip,
-                    contentColor = HoloVoiceTokens.ChipTextLight,
-                ),
-            ) {
-                Text(text = stringResource(R.string.tier_on_device), style = HoloVoiceTokens.MetadataLabel)
+        if (active) MicLevel(state.micRmsLevel)
+        Spacer(Modifier.height(4.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (missing) {
+                CaptionButton(R.string.action_providers, onOpenProviders, primary = true)
+                CaptionButton(R.string.caption_recheck, onRefreshModels)
+            } else {
+                CaptionButton(captureActionLabel(state), onCapture, primary = true)
+                if (failed) CaptionButton(R.string.action_providers, onOpenProviders)
             }
         }
     }
 }
 
+internal fun micLevelFraction(rms: Float): Float {
+    if (!rms.isFinite() || rms <= 0f) return 0f
+    return ((20f * log10(rms) + 54f) / 54f).coerceIn(0f, 1f)
+}
+
 @Composable
-private fun ListeningReadyEmptyCard(
-    cameraGranted: Boolean,
-    onGrantCamera: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier
-            .widthIn(min = 480.dp, max = 640.dp)
-            .clip(RoundedCornerShape(HoloVoiceTokens.OuterCorner))
-            .background(HoloVoiceTokens.GlassSurfaceElevated)
-            .border(1.dp, HoloVoiceTokens.GlassBorderActive, RoundedCornerShape(HoloVoiceTokens.OuterCorner))
-            .padding(28.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+private fun MicLevel(rms: Float) {
+    val fraction = micLevelFraction(rms)
+    val label = stringResource(R.string.caption_input_level)
+    val level by animateFloatAsState(fraction, animationSpec = androidx.compose.animation.core.tween(90), label = "inputLevel")
+    Canvas(
+        modifier = Modifier.width(76.dp).height(8.dp).semantics {
+            contentDescription = label
+            progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
+        },
     ) {
-        Box(
-            modifier = Modifier
-                .size(16.dp)
-                .clip(CircleShape)
-                .background(HoloVoiceTokens.LiveEmerald),
-        )
-        Text(
-            text = stringResource(R.string.spatial_waiting_title),
-            style = HoloVoiceTokens.TitleSpatial,
-            color = HoloVoiceTokens.TextPrimary,
-        )
-        Text(
-            text = stringResource(R.string.spatial_waiting_subtitle),
-            style = HoloVoiceTokens.TranslationBody,
-            color = HoloVoiceTokens.TextSecondary,
-        )
-        if (!cameraGranted) {
-            Button(
-                onClick = onGrantCamera,
-                modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
-                size = ButtonDefaults.Regular,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = HoloVoiceTokens.SlateGlassChip,
-                    contentColor = HoloVoiceTokens.ChipTextLight,
-                ),
-                leadingIcon = { SpatialGlyph(iconRes = R.drawable.ic_hv_camera) },
-            ) {
-                Text(text = stringResource(R.string.perm_grant_camera), style = HoloVoiceTokens.MetadataLabel)
-            }
+        val gap = 3.dp.toPx()
+        val count = 10
+        val barWidth = (size.width - (count - 1) * gap) / count
+        val round = CornerRadius(2.dp.toPx())
+        repeat(count) { index ->
+            val left = Offset(index * (barWidth + gap), 0f)
+            drawRoundRect(HoloVoiceTokens.SlateGlassChip, left, Size(barWidth, size.height), round)
+            val fill = (level * count - index).coerceIn(0f, 1f)
+            if (fill > 0f) drawRoundRect(HoloVoiceTokens.LiveEmerald, left, Size(barWidth * fill, size.height), round)
         }
     }
 }
@@ -596,18 +449,14 @@ private fun SpeakerAnchorCaptionCard(
 ) {
     val accent = HoloVoiceTokens.parseSpeakerColor(speaker.colorHex)
     val isLive = speaker.active || (caption != null && !caption.isFinal)
-    val borderColor by animateColorAsState(
-        targetValue = if (isLive) accent.copy(alpha = 0.90f) else HoloVoiceTokens.GlassBorder,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessLow),
-        label = "cardBorder",
-    )
-    val borderWidth by animateDpAsState(
-        targetValue = if (isLive) 2.dp else 1.dp,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessLow),
-        label = "cardBorderW",
-    )
-    val azText = projection?.let { "${it.relativeAzimuthDeg.toInt()}°" } ?: "${speaker.anchor.azimuthDeg.toInt()}°"
-    val distText = String.format(Locale.US, "%.1fm", speaker.anchor.distanceM)
+    val direction = projection?.let {
+        when {
+            it.relativeAzimuthDeg < -12f -> R.string.caption_direction_left
+            it.relativeAzimuthDeg > 12f -> R.string.caption_direction_right
+            else -> R.string.caption_direction_front
+        }
+    }
+    var showSpeakerActions by remember(speaker.id) { mutableStateOf(false) }
 
     var inlineRenameOpen by remember(speaker.id) { mutableStateOf(false) }
     var renameDraft by remember(speaker.id, speaker.name) { mutableStateOf(speaker.name) }
@@ -615,9 +464,8 @@ private fun SpeakerAnchorCaptionCard(
     Column(
         modifier = modifier
             .widthIn(min = 300.dp, max = 460.dp)
-            .clip(RoundedCornerShape(HoloVoiceTokens.InnerCorner))
-            .background(if (isLive) HoloVoiceTokens.GlassSurfaceElevated else HoloVoiceTokens.GlassSurfaceSubtle)
-            .border(width = borderWidth, color = borderColor, shape = RoundedCornerShape(HoloVoiceTokens.InnerCorner))
+            .spatialGlass(RoundedCornerShape(HoloVoiceTokens.InnerCorner),
+                if (isLive) HoloVoiceTokens.GlassSurfaceElevated else HoloVoiceTokens.GlassSurfaceSubtle)
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin),
     ) {
@@ -640,31 +488,14 @@ private fun SpeakerAnchorCaptionCard(
                     color = accent,
                     maxLines = 1,
                 )
-                Text(
-                    text = "$azText · $distText · ${(speaker.confidence * 100).toInt()}%",
-                    style = HoloVoiceTokens.MetadataLabel,
-                    color = HoloVoiceTokens.TextMetadata,
-                    maxLines = 1,
-                )
+                if (direction != null) {
+                    Text(stringResource(direction), style = HoloVoiceTokens.MetadataLabel, color = HoloVoiceTokens.TextMetadata)
+                }
             }
 
-            Button(
-                onClick = if (speaker.anchor.pinned) onUnpin else onPinHere,
-                modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
-                size = ButtonDefaults.Small,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (speaker.anchor.pinned) accent.copy(alpha = 0.28f) else HoloVoiceTokens.SlateGlassChip,
-                    contentColor = if (speaker.anchor.pinned) accent else HoloVoiceTokens.ChipTextLight,
-                ),
-                leadingIcon = {
-                    SpatialGlyph(iconRes = R.drawable.ic_hv_pin, glyphSize = HoloVoiceTokens.GlyphSmall)
-                },
-            ) {
-                Text(
-                    text = stringResource(if (speaker.anchor.pinned) R.string.spatial_pinned else R.string.spatial_pin_here),
-                    style = HoloVoiceTokens.MetadataLabel,
-                    maxLines = 1,
-                )
+            CaptionIconButton(R.string.caption_speaker_options, R.drawable.ic_hv_settings, showSpeakerActions) {
+                showSpeakerActions = !showSpeakerActions
+                if (!showSpeakerActions) inlineRenameOpen = false
             }
         }
 
@@ -679,7 +510,7 @@ private fun SpeakerAnchorCaptionCard(
         } else {
             Text(
                 text = if (caption.isFinal) caption.text else "${caption.text} …",
-                style = if (caption.isFinal) HoloVoiceTokens.CaptionFinal else HoloVoiceTokens.CaptionPartial,
+                style = if (caption.isFinal) HoloVoiceTokens.CaptionFinal.copy(fontSize = 22.sp, lineHeight = 30.sp) else HoloVoiceTokens.CaptionPartial,
                 color = if (caption.isFinal) HoloVoiceTokens.TextPrimary else HoloVoiceTokens.TextSecondary,
                 maxLines = 4,
             )
@@ -727,12 +558,16 @@ private fun SpeakerAnchorCaptionCard(
             }
         }
 
-        if (!inlineRenameOpen) {
+        if (showSpeakerActions && !inlineRenameOpen) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.End,
             ) {
+                CaptionButton(
+                    if (speaker.anchor.pinned) R.string.spatial_unpin else R.string.spatial_pin_here,
+                    if (speaker.anchor.pinned) onUnpin else onPinHere,
+                )
                 Button(
                     onClick = {
                         renameDraft = speaker.name
@@ -809,13 +644,13 @@ private fun PeripheralEdgeChevron(
 @Composable
 private fun SelfDockedCompactPill(
     selfSpeaker: SpeakerProfile,
-    caption: CaptionSegment?,
+    caption: CaptionSegment,
     bilingualEnabled: Boolean,
-    micRms: Float,
+    micRms: Float?,
     vadActive: Boolean,
 ) {
     val smoothRms by animateFloatAsState(
-        targetValue = micRms.coerceIn(0f, 1f),
+        targetValue = (micRms ?: 0f).coerceIn(0f, 1f),
         animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
         label = "selfRms",
     )
@@ -827,9 +662,7 @@ private fun SelfDockedCompactPill(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(HoloVoiceTokens.InnerCorner))
-            .background(HoloVoiceTokens.SelfSkyContainer)
-            .border(1.dp, HoloVoiceTokens.SelfSky.copy(alpha = 0.55f), RoundedCornerShape(HoloVoiceTokens.InnerCorner))
+            .spatialGlass(RoundedCornerShape(HoloVoiceTokens.InnerCorner), HoloVoiceTokens.SelfSkyContainer)
             .padding(horizontal = 20.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin),
@@ -854,14 +687,14 @@ private fun SelfDockedCompactPill(
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = caption?.text ?: stringResource(R.string.spatial_self_waiting),
-                style = if (caption?.isFinal == false) HoloVoiceTokens.CaptionPartial else HoloVoiceTokens.TranslationBody,
+                text = caption.text,
+                style = if (caption.isFinal) HoloVoiceTokens.TranslationBody else HoloVoiceTokens.CaptionPartial,
                 color = HoloVoiceTokens.TextPrimary,
                 maxLines = 2,
             )
-            if (bilingualEnabled && !caption?.translation.isNullOrBlank()) {
+            if (bilingualEnabled && !caption.translation.isNullOrBlank()) {
                 Text(
-                    text = caption?.translation.orEmpty(),
+                    text = caption.translation,
                     style = HoloVoiceTokens.MetadataLabel,
                     color = HoloVoiceTokens.TextSecondary,
                     maxLines = 1,
@@ -870,7 +703,7 @@ private fun SelfDockedCompactPill(
         }
 
         // Compact smooth live microphone energy bar
-        Box(
+        if (micRms != null) Box(
             modifier = Modifier
                 .width(72.dp)
                 .height(10.dp)
@@ -880,7 +713,7 @@ private fun SelfDockedCompactPill(
             Box(
                 modifier = Modifier
                     .fillMaxHeight()
-                    .fillMaxWidth(smoothRms.coerceAtLeast(0.06f))
+                    .fillMaxWidth(micLevelFraction(smoothRms))
                     .clip(RoundedCornerShape(HoloVoiceTokens.PillCorner))
                     .background(dotColor),
             )

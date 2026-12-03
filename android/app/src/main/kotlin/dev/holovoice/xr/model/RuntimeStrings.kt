@@ -54,6 +54,10 @@ object RuntimeStrings {
         if (isChinese()) "无法初始化麦克风（已尝试 $preferredWire / 环境麦 / 标准麦）"
         else "Failed to initialize AudioRecord with $preferredWire/camcorder/mic"
 
+    fun systemMicMuted(): String =
+        if (isChinese()) "系统已将麦克风静音，请检查麦克风隐私开关及正在使用麦克风的应用。"
+        else "The system muted this microphone. Check microphone access and other recording apps."
+
     fun micStartFailed(): String =
         if (isChinese()) "麦克风未能进入录音状态，请检查是否被其他应用占用"
         else "AudioRecord failed to enter recording state"
@@ -165,6 +169,9 @@ object RuntimeStrings {
     fun translatorDisabled(): String =
         if (isChinese()) "双语翻译已关闭" else "Translation disabled"
 
+    fun invalidTranslationEndpoint(): String =
+        if (isChinese()) "请输入 HTTP 或 HTTPS 翻译服务地址。" else "Enter an HTTP or HTTPS translation endpoint."
+
     fun translatorApiKeyRequired(backend: TranslationBackend): String =
         if (isChinese()) "请为 ${backend.labelZh} 填写 API Key" else "API key required for ${backend.labelEn}"
 
@@ -207,6 +214,9 @@ object RuntimeStrings {
 
     fun savedExportBanner(formatLabel: String, fileName: String): String =
         if (isChinese()) "已保存 $formatLabel 纪要（$fileName）" else "Saved $formatLabel export ($fileName)"
+
+    fun unconfirmedAtStop(text: String): String =
+        if (isChinese()) "〔结束时未定稿〕$text" else "[Unconfirmed at stop] $text"
 
     fun enrollNeedsMicPermission(): String =
         if (isChinese()) "请先授予麦克风权限后再录入真实声纹。"

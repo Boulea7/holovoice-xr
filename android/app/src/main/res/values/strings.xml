@@ -3,7 +3,7 @@
     <string name="app_name">HoloVoice XR</string>
 
     <!-- Primary Vertical Rail Modes (strictly <= 3 views) -->
-    <string name="mode_spatial_mr">Spatial MR</string>
+    <string name="mode_spatial_mr">Captions</string>
     <string name="mode_galgame_vn">Dialogue</string>
     <string name="mode_feishu_calm">Transcript</string>
 
@@ -16,13 +16,13 @@
     <!-- Bottom Pill Ornament Controls -->
     <string name="action_mic_live">Mic Live</string>
     <string name="action_mic_muted">Mic Off</string>
-    <string name="action_bilingual_on">Bilingual On</string>
-    <string name="action_bilingual_off">Original Only</string>
+    <string name="action_bilingual_on">Turn translation off</string>
+    <string name="action_bilingual_off">Turn translation on</string>
     <string name="action_register_voice">My Voice</string>
-    <string name="action_providers">Engine</string>
-    <string name="action_phone_companion">Phone Mic</string>
-    <string name="action_popout_transcript">Pop Out</string>
-    <string name="action_full_stage">MR Stage</string>
+    <string name="action_providers">Speech and translation</string>
+    <string name="action_phone_companion">Phone microphone</string>
+    <string name="action_popout_transcript">Open transcript window</string>
+    <string name="action_full_stage">Open in mixed reality</string>
 
     <!-- Header & Connection States -->
     <string name="status_on_device_ready">On-Device Ready · Zero Network</string>
@@ -31,20 +31,22 @@
     <string name="status_connecting">Connecting to Speech Engine…</string>
     <string name="status_connected">Connected · %1$s</string>
     <string name="status_reconnecting">Reconnecting (Failover Active)…</string>
-    <string name="status_error">Speech Engine Offline</string>
+    <string name="status_error">Could not start captions</string>
     <string name="status_idle">Ready to Listen</string>
 
     <!-- Runtime Permissions Onboarding -->
     <string name="perm_title">Enable Real Microphone &amp; Spatial Perception</string>
     <string name="perm_subtitle">HoloVoice XR runs 100% real speech recognition with zero demo simulations. Grant Microphone for live captions, and optional Camera for face-anchored MR placement.</string>
-    <string name="perm_grant_mic">Grant Microphone Permission</string>
-    <string name="perm_grant_camera">Enable Camera Face Anchor</string>
+    <string name="perm_grant_mic">Enable microphone</string>
+    <string name="perm_grant_camera">Use camera for speaker placement</string>
+    <string name="perm_system_settings">App permissions and notifications</string>
+    <string name="perm_access_disabled_hint">Permission is off. Try again or choose App permissions and notifications in settings.</string>
     <string name="perm_mic_granted">Microphone Granted</string>
     <string name="perm_camera_granted">Camera Face Anchor Ready</string>
     <string name="perm_camera_optional_hint">Camera off? Gaze-Pin WorldAnchor &amp; Radial Seat Map are always ready.</string>
 
     <!-- Multi-Mode 3D Spatial MR Anchoring -->
-    <string name="spatial_mr_title">Spatial Speaker-Anchored Captions</string>
+    <string name="spatial_mr_title">Live captions</string>
     <string name="anchor_mode_face">Face Track</string>
     <string name="anchor_mode_gaze">Gaze Pin</string>
     <string name="anchor_mode_seat">Radial Seat</string>
@@ -59,10 +61,10 @@
     <string name="spatial_self_waiting">Your own voice stays calmly docked at the lower edge so interlocutor captions stay clear.</string>
     <string name="spatial_off_fov_left">Speaking Left</string>
     <string name="spatial_off_fov_right">Speaking Right</string>
-    <string name="spatial_waiting_title">Listening for Live Voices Around You</string>
-    <string name="spatial_waiting_subtitle">Speak naturally or have someone talk in front of you — bilingual subtitle cards will anchor directly beneath them.</string>
-    <string name="spatial_models_missing_title">On-Device Offline Models Not Installed Yet</string>
-    <string name="spatial_models_missing_hint">Run scripts/push-offline-models.sh from Mac, or switch to Mac LAN / Cloud Live in Engine settings.</string>
+    <string name="spatial_waiting_title">Listening</string>
+    <string name="spatial_waiting_subtitle">Words appear here as someone speaks.</string>
+    <string name="spatial_models_missing_title">Offline speech models needed</string>
+    <string name="spatial_models_missing_hint">Install the models from your computer with scripts/push-offline-models.sh, then check again. You can also choose another speech source.</string>
     <string name="spatial_radial_title">Radial Seat Map</string>
     <string name="spatial_radial_hint">Tap a speaker, then choose their 9 / 10 / 12 / 2 / 3 o’clock seat around the table:</string>
     <string name="seat_9">9:00</string>
@@ -70,16 +72,16 @@
     <string name="seat_12">12:00</string>
     <string name="seat_2">2:00</string>
     <string name="seat_3">3:00</string>
-    <string name="face_status_active">SpatialML / Camera2 Face Track Active</string>
-    <string name="face_status_fallback">Shared Space · Gaze-Pin &amp; Seat Map Ready</string>
-    <string name="face_status_perm">Camera Off · Using Gaze-Pin / Seat Map</string>
+    <string name="face_status_active">Face tracking active</string>
+    <string name="face_status_fallback">Manual placement</string>
+    <string name="face_status_perm">Camera off</string>
     <string name="spatial_exit_stage">Back to Window</string>
 
     <!-- Dialogue / Galgame Bilingual Mode -->
     <string name="galgame_title">Immersive Bilingual Dialogue</string>
     <string name="galgame_backlog">Backlog</string>
     <string name="galgame_hide_backlog">Hide Log</string>
-    <string name="galgame_waiting">Listening to room audio — live original &amp; translated dialogue appears here.</string>
+    <string name="galgame_waiting">Dialogue appears here after speech is recognized.</string>
     <string name="galgame_streaming">Streaming…</string>
     <string name="galgame_locked">Locked</string>
     <string name="galgame_pin_quote">Pin Quote</string>
@@ -98,7 +100,7 @@
     <string name="feishu_export_vtt">Export VTT</string>
     <string name="feishu_export_md">Export MD</string>
     <string name="feishu_export_preview">%1$s Export Preview</string>
-    <string name="feishu_waiting">Calm live captions active — awaiting real speech…</string>
+    <string name="feishu_waiting">Your transcript will appear here.</string>
     <string name="feishu_empty_transcript">No transcript entries match your filter yet.</string>
     <string name="feishu_roster_title">Active Voiceprints</string>
 
@@ -114,19 +116,19 @@
     <string name="voiceprint_reset">Clear Voiceprint</string>
 
     <!-- Engine, Compute Tier & Translation Settings Modal -->
-    <string name="provider_title">Compute Tier, ASR &amp; Translation</string>
+    <string name="provider_title">Speech and translation</string>
     <string name="provider_daemon_url">Mac / LAN Daemon URL (or mDNS auto-discovered)</string>
-    <string name="provider_pairing_token">Pairing Token (Optional Bearer)</string>
-    <string name="provider_translation_section">Real-Time Translation (GMS-Free)</string>
+    <string name="provider_pairing_token">Pairing token</string>
+    <string name="provider_translation_section">Translation</string>
     <string name="provider_translation_endpoint">Local LLM / Translation Endpoint</string>
-    <string name="provider_audio_source">Microphone Source (Preserves Interlocutors)</string>
-    <string name="provider_auto_route">Auto Tier Failover</string>
+    <string name="provider_audio_source">Headset microphone</string>
+    <string name="provider_auto_route">Use offline speech if disconnected</string>
     <string name="provider_connect">Apply &amp; Connect</string>
     <string name="provider_cancel">Close</string>
     <string name="provider_close_settings">Close Settings</string>
     <string name="provider_stereo_split">Dual-TX USB Stereo Split</string>
-    <string name="provider_ready">Ready</string>
-    <string name="provider_setup_needed">Setup Needed</string>
+    <string name="provider_ready">Available</string>
+    <string name="provider_setup_needed">Set up</string>
     <string name="provider_mdns_discovered">Discovered on LAN:</string>
 
     <!-- Phone Companion QR Modal -->
@@ -136,4 +138,51 @@
     <string name="companion_web_url">Companion Web URL:</string>
     <string name="companion_connected">Phone Mic Connected: %1$s</string>
     <string name="companion_waiting">Waiting for phone scan on LAN…</string>
+    <string name="caption_options">Options</string>
+    <string name="caption_pause">Pause captions</string>
+    <string name="caption_start">Start captions</string>
+    <string name="caption_starting">Starting captions…</string>
+    <string name="caption_wait_phone">Waiting for phone audio</string>
+    <string name="caption_retry_hint">Check the microphone or change the speech source.</string>
+    <string name="caption_start_hint">Transcribe the conversation around you.</string>
+    <string name="caption_original">Original speech</string>
+    <string name="caption_translation_unavailable">Original speech · Translation unverified</string>
+    <string name="caption_translate_to">Translate to %1$s</string>
+    <string name="caption_source_line">%1$s  ·  %2$s</string>
+    <string name="caption_recheck">Check again</string>
+    <string name="caption_placement">Caption position</string>
+    <string name="provider_speech_source">Speech source</string>
+    <string name="provider_enabled">On</string>
+    <string name="provider_disabled">Off</string>
+    <string name="caption_loading_models">Loading speech models…</string>
+    <string name="caption_model_failed">Speech models could not load</string>
+    <string name="provider_advanced">Connection and audio settings</string>
+    <string name="provider_hide_details">Hide connection and audio settings</string>
+    <string name="provider_pairing_code">Pairing code</string>
+    <string name="provider_cloud_key">Direct speech API key (optional)</string>
+    <string name="provider_cloud_app_key">Doubao app key</string>
+    <string name="provider_custom_endpoint_required">Enter an HTTP or HTTPS translation endpoint.</string>
+    <string name="provider_translation_key">Translation API key</string>
+    <string name="provider_translation_model">Translation model</string>
+    <string name="provider_translation_service">Translation service</string>
+    <string name="provider_toggle_status">%1$s · %2$s</string>
+    <string name="companion_web_hint">On your phone, scan the code and allow microphone access.</string>
+    <string name="companion_no_web">To use a phone browser, enter a reachable HTTPS address for your paired computer in Speech and translation. A native microphone app can use the headset receiver directly.</string>
+    <string name="companion_native_endpoint">Native microphone app address: %1$s</string>
+    <string name="companion_use">Use phone microphone</string>
+    <string name="companion_receiver_start_hint">Select Use phone microphone to start the headset receiver.</string>
+    <string name="caption_direction_left">On your left</string>
+    <string name="caption_direction_right">On your right</string>
+    <string name="caption_direction_front">In front of you</string>
+    <string name="caption_speaker_options">Speaker options</string>
+    <string name="caption_input_level">Microphone level</string>
+    <string name="export_finishing_caption">Finishing the last caption…</string>
+    <string name="export_choosing">Choose where to save the transcript.</string>
+    <string name="export_writing">Saving…</string>
+    <string name="export_cancelled">Save cancelled. Your preview is ready to try again.</string>
+    <string name="export_failed">The file could not be saved. Your preview is still here.</string>
+    <string name="export_saved">Saved to the location you selected.</string>
+    <string name="export_another">Save another copy</string>
+    <string name="export_choose_file">Choose save location</string>
+    <string name="export_snapshot_gone">This export preview expired. Open the transcript and export again.</string>
 </resources>

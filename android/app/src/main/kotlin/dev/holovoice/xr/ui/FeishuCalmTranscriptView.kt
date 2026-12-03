@@ -8,7 +8,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +33,7 @@ import com.pico.spatial.ui.design.ButtonDefaults
 import com.pico.spatial.ui.design.Text
 import dev.holovoice.xr.R
 import dev.holovoice.xr.export.TranscriptFormatter
+import dev.holovoice.xr.export.ExportSaveState
 import dev.holovoice.xr.model.ExportFormat
 import dev.holovoice.xr.state.HoloVoiceUiState
 
@@ -56,6 +56,7 @@ fun FeishuCalmTranscriptView(
     onCommitRename: () -> Unit,
     onCancelRename: () -> Unit,
     onExport: (ExportFormat) -> Unit,
+    onSaveExport: () -> Unit,
     onCloseExportPreview: () -> Unit,
     isDetachedWindow: Boolean = false,
 ) {
@@ -72,9 +73,7 @@ fun FeishuCalmTranscriptView(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(HoloVoiceTokens.InnerCorner))
-                    .background(HoloVoiceTokens.GlassSurfaceElevated)
-                    .border(1.dp, HoloVoiceTokens.GlassBorder, RoundedCornerShape(HoloVoiceTokens.InnerCorner))
+                    .spatialGlass(RoundedCornerShape(HoloVoiceTokens.InnerCorner), HoloVoiceTokens.GlassSurfaceElevated)
                     .padding(horizontal = 20.dp, vertical = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin),
@@ -131,9 +130,7 @@ fun FeishuCalmTranscriptView(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(HoloVoiceTokens.InnerCorner))
-                    .background(HoloVoiceTokens.GlassSurfaceElevated)
-                    .border(1.dp, HoloVoiceTokens.GlassBorder, RoundedCornerShape(HoloVoiceTokens.InnerCorner))
+                    .spatialGlass(RoundedCornerShape(HoloVoiceTokens.InnerCorner), HoloVoiceTokens.GlassSurfaceElevated)
                     .padding(horizontal = 18.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -149,7 +146,6 @@ fun FeishuCalmTranscriptView(
                         modifier = Modifier
                             .clip(RoundedCornerShape(HoloVoiceTokens.PillCorner))
                             .background(HoloVoiceTokens.GlassSurfaceSubtle)
-                            .border(1.dp, spColor.copy(alpha = 0.5f), RoundedCornerShape(HoloVoiceTokens.PillCorner))
                             .padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -182,9 +178,7 @@ fun FeishuCalmTranscriptView(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .clip(RoundedCornerShape(HoloVoiceTokens.OuterCorner))
-                    .background(HoloVoiceTokens.GlassSurface)
-                    .border(1.dp, HoloVoiceTokens.GlassBorder, RoundedCornerShape(HoloVoiceTokens.OuterCorner))
+                    .spatialGlass(RoundedCornerShape(HoloVoiceTokens.OuterCorner), HoloVoiceTokens.GlassSurface)
                     .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin),
             ) {
@@ -204,6 +198,7 @@ fun FeishuCalmTranscriptView(
 
                     Button(
                         onClick = { onExport(ExportFormat.SRT) },
+                        enabled = !state.exportSaveState.busy,
                         modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
                         size = ButtonDefaults.Regular,
                         colors = ButtonDefaults.buttonColors(
@@ -223,6 +218,7 @@ fun FeishuCalmTranscriptView(
 
                     Button(
                         onClick = { onExport(ExportFormat.VTT) },
+                        enabled = !state.exportSaveState.busy,
                         modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
                         size = ButtonDefaults.Regular,
                         colors = ButtonDefaults.buttonColors(
@@ -239,6 +235,7 @@ fun FeishuCalmTranscriptView(
 
                     Button(
                         onClick = { onExport(ExportFormat.MARKDOWN) },
+                        enabled = !state.exportSaveState.busy,
                         modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
                         size = ButtonDefaults.Regular,
                         colors = ButtonDefaults.buttonColors(
@@ -339,7 +336,7 @@ fun FeishuCalmTranscriptView(
                             .clip(RoundedCornerShape(HoloVoiceTokens.InnerCorner))
                             .background(HoloVoiceTokens.GlassSurfaceElevated)
                             .padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin),
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -353,6 +350,7 @@ fun FeishuCalmTranscriptView(
                             Spacer(modifier = Modifier.weight(1f))
                             Button(
                                 onClick = onCloseExportPreview,
+                                enabled = !state.exportSaveState.busy,
                                 modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
                                 size = ButtonDefaults.Regular,
                                 colors = ButtonDefaults.buttonColors(
@@ -361,6 +359,21 @@ fun FeishuCalmTranscriptView(
                                 ),
                             ) {
                                 Text(text = stringResource(R.string.provider_cancel), style = HoloVoiceTokens.MetadataLabel)
+                            }
+                        }
+                        val message = when (state.exportSaveState) {
+                            ExportSaveState.PREPARING -> R.string.export_finishing_caption
+                            ExportSaveState.CHOOSING -> R.string.export_choosing
+                            ExportSaveState.WRITING -> R.string.export_writing
+                            ExportSaveState.CANCELLED -> R.string.export_cancelled
+                            ExportSaveState.FAILED -> R.string.export_failed
+                            ExportSaveState.SAVED -> R.string.export_saved
+                            ExportSaveState.READY -> null
+                        }
+                        if (message != null) Text(stringResource(message), style = HoloVoiceTokens.MetadataLabel)
+                        if (!state.exportSaveState.busy) {
+                            Button(onClick = onSaveExport, modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin)) {
+                                Text(stringResource(if (state.exportSaveState == ExportSaveState.SAVED) R.string.export_another else R.string.export_choose_file))
                             }
                         }
                         LazyColumn(modifier = Modifier.weight(1f)) {

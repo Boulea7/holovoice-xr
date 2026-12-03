@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -680,6 +681,9 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	running := s.running
 	localURL := s.localASRURL
 	probe := s.localProbe
+	if active, ok := s.provider.(*providers.LocalProvider); ok {
+		probe = active
+	}
 	adv := s.mdns
 	s.mu.RUnlock()
 
@@ -695,6 +699,8 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	ready := maps.Clone(avail)
+	ready["local"] = workerStatus.Connected
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":                  true,
 		"version":             Version,
@@ -707,7 +713,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"sse_path":            "/api/v1/events",
 		"speakers_count":      len(s.registry.List()),
 		"segments_count":      s.hub.SegmentCount(),
-		"providers_ready":     avail,
+		"providers_ready":     ready,
 		"providers_available": avail,
 		"local_worker":        workerStatus,
 		"translator":          s.translator.Status(cfg.TargetLang, cfg.Bilingual),

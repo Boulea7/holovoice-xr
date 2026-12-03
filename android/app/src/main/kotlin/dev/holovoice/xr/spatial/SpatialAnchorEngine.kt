@@ -398,7 +398,7 @@ class SpatialAnchorEngine(
      * Projects a speaker anchor into the user's current horizontal FOV and determines
      * whether a peripheral edge arrow chevron is needed (`|deltaAzimuth| >= 32 degrees`).
      */
-    fun projectSpeaker(speaker: SpeakerProfile, viewerYawDeg: Float): SpeakerProjection {
+    fun projectSpeaker(speaker: SpeakerProfile, viewerYawDeg: Float, viewerPitchDeg: Float = 0f): SpeakerProjection {
         val relativeAz = normalizeAngleDeg(speaker.anchor.azimuthDeg - viewerYawDeg)
         val visibility = when {
             relativeAz <= -halfFovDeg -> FovVisibility.OFF_FOV_LEFT
@@ -412,7 +412,7 @@ class SpatialAnchorEngine(
         )
         val smoothed = smoothAnchorPosition(speaker.id, targetPos)
         val normX = (0.5f + (relativeAz / (halfFovDeg * 2f))).coerceIn(0.06f, 0.94f)
-        val normY = (0.52f - (speaker.anchor.elevationDeg / 60f)).coerceIn(0.18f, 0.78f)
+        val normY = (0.52f - ((speaker.anchor.elevationDeg - viewerPitchDeg) / 60f)).coerceIn(0.18f, 0.78f)
         return SpeakerProjection(
             speakerId = speaker.id,
             relativeAzimuthDeg = relativeAz,

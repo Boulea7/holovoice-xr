@@ -1,7 +1,8 @@
 # HoloVoice XR
 
-**100% Offline On-Device ARM64 Spatial Captions, 192-dim CAM++ Speaker Diarization, Real-Time Bilingual Translation & Lip-Motion MR Subtitles for PICO Space Pro**  
-**面向 PICO Space Pro 的 100% 离线端侧 ARM64 空间字幕、192 维 CAM++ 声纹分离、实时双语翻译与唇动锚定 MR 字幕系统**
+面向 PICO Space Pro 的实时语音字幕。安装识别模型后可以离线转写。翻译、说话人区分和空间定位各有独立的运行条件。
+
+Live speech captions for PICO Space Pro. Speech recognition runs on the headset with locally installed models. Translation uses a separately configured service.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-38BDF8.svg)](./LICENSE)
 [![On-Device ARM64](https://img.shields.io/badge/On--Device-sherpa--onnx%20v2.0.3%20(SIGILL--Safe)-10B981.svg)](./docs/OFFLINE_MODELS_AND_LATENCY.md)
@@ -15,26 +16,28 @@
 
 ## Overview / 项目简介
 
-**HoloVoice XR** turns live face-to-face conversations, cross-language meetings, and noisy rooms into rock-steady, speaker-anchored **Cloud Crystal** mixed-reality subtitles on **PICO Space Pro (`B3110` / Snapdragon 8 Elite `SM8850P` / Android 16, GMS-free)** — with **zero synthetic demo scripts**, **zero Google ML Kit dependencies**, and **full airplane-mode capability**.
+在头显打开「字幕」，选择「开始字幕」，按提示允许麦克风。首次读到音频后会显示「正在聆听」。暂停会关闭麦克风输入。可在「选项 → 语音与翻译」更换识别来源与目标语言。
 
-1. **100% Offline On-Device Snapdragon 8 Elite ARM64 Speech Stack (`离线端侧`)**: Runs natively inside PICO Space Pro via **`sherpa-onnx-static-link-onnxruntime-2.0.3.aar`** (bundled static ORT `>= 1.24.4` fixing Android 16 `SM8850P` `SIGILL #3490`, `arm64-v8a` only, `16 KB (0x4000)` ELF aligned) with **`TEN-VAD`** (+ `Silero VAD v5` fallback), **`X-ASR 480ms` streaming ZH-EN Zipformer**, **`SenseVoiceSmall` 2nd-pass multilingual + LangID + emotion refinement**, and **`3D-Speaker CAM++` 192-dim bilingual speaker diarization**.
-2. **Real-Time GMS-Free Bilingual Translation (`无 GMS 实时双语翻译`)**: Clause-level prefix-commit interpreter (`ClausePrefixTranslator` on Android + `internal/translate` on Go) locks completed clauses so live MR translations never jump. Works 100% offline with local OpenAI-compatible **`tencent/HY-MT1.5-1.8B`** (`127.0.0.1:8080`), Mac **Ollama / MLX**, or online with **OpenAI**, **Volcengine Doubao Ark**, **DeepL**, and custom endpoints — never relying on Google ML Kit.
-3. **4-Tier Seamless Compute Offload (`四级算力无缝流转`)**: Automatically routes and fails over with a **1.0-second PCM16 replay ring buffer** (`32 KB` mono / `64 KB` stereo, zero lost words) across **Tier 1 On-Device Offline (`离线端侧`)** ↔ **Tier 2 Mac LAN (`Mac算力`, `:9488` + `_holovoice._tcp` mDNS + 6-digit Bearer pairing)** ↔ **Tier 3 Phone QR Companion (`手机伴侣`, zero-install mobile `/companion` HTML5 mic + headset direct `:9490/ws/companion`)** ↔ **Tier 4 Cloud Realtime (`云端实时`, OpenAI Realtime GA / ByteDance Doubao SAUC v3 / Deepgram Nova-3)**.
-4. **PICO `SpatialML` / Camera2 Cranium-Anchored Lip-Motion MR Subtitles (`空间原位防抖锚定`)**: Anchors each speaker's bilingual card at upper-chest height (**`y - 0.32 m`** below the eye-line/cranium, **never** chin landmark 152 so cards never bounce while talking), registered at exact camera exposure timestamps (`StagePoseHistory.atCapture`), smoothed with a **3D One-Euro filter + `2 cm` deadzone**, and speaker-locked via **`jawOpen` lip-motion ↔ VAD cross-correlation** — with instant **Gaze-Pin `WorldAnchor`**, **9/10/12/2/3 o'clock Radial Seat Map**, and **Peripheral HUD (`>= 32°` off-FOV edge chevrons)** fallbacks in Shared Space or camera-off sessions.
+| 功能 | 运行条件 |
+| --- | --- |
+| 离线转写 | 头显已安装 VAD 与兼容的 X-ASR 或 SenseVoice 识别模型，且原生引擎加载成功。要识别不同说话人的声纹，还需 CAM++ 模型。 |
+| 翻译 | 需要可用的翻译服务与对应模型。断网翻译需要在头显另行运行本地模型服务。使用 Mac 上的 Ollama 或 MLX 需要局域网，云服务需要联网和自己的凭据。 |
+| 说话人位置 | 全空间视图根据已取得的方位投影当前发言者的字幕。自动定位依赖相机权限、可用的人脸检测结果和有效的追踪数据，也可使用手动定位。多人连续交谈时的定位精度需要实机测量。 |
+| 手机麦克风 | 手机浏览器需要可访问、受信任的 HTTPS 伴侣页面。原生客户端可连接头显的 WebSocket 接收器。 |
 
-**HoloVoice XR** 将面对面交谈、跨语种会议与嘈杂展台转化为 PICO Space Pro 上通透沉稳的 **Cloud Crystal** 空间双语字幕：无需联网即可在骁龙 8 Elite (`SM8850P`) 端侧完成 **VAD + 480ms 双语流式识别 + SenseVoice 多语种精修 + 192 维 CAM++ 声纹分离 + 本地实时翻译**；同时支持 **端侧离线 ↔ Mac 局域网算力 ↔ 手机扫码伴侣麦 ↔ 云端实时引擎** 四级算力无缝容灾切换，并通过 **颅骨锚定防抖 + 唇动 VAD 关联** 将每个人的字幕稳稳挂在其胸前上方，彻底告别虚拟演示脚本与漂移抖动。
+The headset can also send speech to a paired Mac or a configured cloud recognizer. Use Options to select the source, languages and caption placement. Model availability, incoming audio, recognition results and translations are reported separately.
 
 ---
 
-## Live Spatial MR Preview / 实机空间演示
+## Previous release capture / v0.2.0 实机画面
 
 <p align="center">
-  <img src="./docs/media/holovoice-xr-preview.webp" alt="HoloVoice XR real PICO Space Pro on-headset spatial MR capture — 100% offline ARM64 Cloud Crystal HUD and Phone Companion modal" width="100%" />
+  <img src="./docs/media/holovoice-xr-preview.webp" alt="HoloVoice v0.2.0 showing the idle offline speech engine and phone settings" width="100%" />
 </p>
 
-> **Real PICO Space Pro On-Headset Capture (`100% Offline ARM64` + Phone Companion Modal)** — Watch the full `1920×1080 @ 30fps` showcase video (`holovoice-xr-showcase.mp4`) and download prebuilt APKs, cross-platform `holovoice-daemon` binaries, and Vibe Lab banners in [**GitHub Release `v0.2.0`**](https://github.com/Boulea7/holovoice-xr/releases/tag/v0.2.0).
+> **v0.2.0 settings and idle headset capture** — Watch the full `1920×1080 @ 30fps` showcase video (`holovoice-xr-showcase.mp4`) and download prebuilt APKs, cross-platform `holovoice-daemon` binaries, and Vibe Lab banners in [**GitHub Release `v0.2.0`**](https://github.com/Boulea7/holovoice-xr/releases/tag/v0.2.0).
 
-| On-Device Offline Cloud Crystal HUD (`端侧 ARM64 离线引擎就绪`) | Zero-Install Phone Companion Modal (`手机伴侣麦`) |
+| On-Device Offline Cloud Crystal HUD (`端侧 ARM64 离线引擎就绪`) | Phone microphone settings (`手机伴侣麦`) |
 | :---: | :---: |
 | ![HoloVoice XR On-Device Offline Cloud Crystal HUD](./docs/media/holovoice-xr-poster.png) | ![HoloVoice XR Phone Companion Modal](./docs/media/holovoice-xr-qr-poster.png) |
 
@@ -97,7 +100,7 @@ flowchart LR
 | **Tier 3** | **Phone QR Companion** (`手机伴侣`) | Scan QR -> `GET /companion?code=...` (HTML5 zero-install) -> `/ws/companion?source_role=interlocutor_mic` OR headset direct `ws://<spacepro-ip>:9490/ws/companion` | Interlocutor audio tagged as `interlocutor_mic` with live bilingual mirror on phone screen | Shared with Tier 1 / Tier 2 / Tier 4 active translator | Noisy expos & restaurants where placing a phone on the table isolates the interlocutor |
 | **Tier 4** | **Cloud Realtime** (`云端实时`) | Direct on-device WebSocket or via `holovoice-daemon` (`OPENAI_API_KEY` / `DOUBAO_API_KEY` / `DEEPGRAM_API_KEY`) | **OpenAI Realtime GA** (`gpt-4o-transcribe` / `gpt-realtime`), **Doubao SAUC v3** (`volc.seedasr.sauc.duration`), **Deepgram Nova-3** (`multi` + diarization) | Decoupled `ClausePrefixTranslator` / Go `internal/translate` (`auto\|local\|ollama\|mlx\|openai\|doubao\|deepl\|none`) | Low-latency multi-accent global rooms when online |
 
-> **Zero-Word-Loss Failover**: `PcmReplayRingBuffer` continuously retains the latest **1.0 s** of live PCM16 microphone audio (`32,000` bytes mono / `64,000` bytes stereo). If Wi-Fi or Mac LAN drops mid-sentence, HoloVoice replays the buffered audio straight into Tier 1 On-Device ASR without clipping the utterance.
+> With automatic fallback enabled and the offline engine ready, the controller can replay its short PCM buffer after a connection loss. Longer gaps can still interrupt an utterance.
 
 ---
 
@@ -109,18 +112,17 @@ flowchart LR
 - **True VAD-Gated 2.5s Voiceprint Enrollment**: Captures `>= 2500 ms` of real VAD-confirmed speech (`rms >= 0.015`), computes a 3-window L2-normalized **192-dim CAM++** centroid, persists it offline (`filesDir/holovoice_voiceprints.json` on Space Pro & SQLite `~/.local/share/holovoice/holovoice.db` on Mac), and applies a `>= 1.0 s` clean-speech cluster gate + `400 ms` anti-flicker hysteresis to stop short-utterance `Speaker N` thrashing.
 - Full model URLs, verified byte sizes, RAM/thermal budgets (`~4.25 GB` Shared Space `MemAvailable` discipline), and latency benchmarks live in [**`docs/OFFLINE_MODELS_AND_LATENCY.md`**](./docs/OFFLINE_MODELS_AND_LATENCY.md).
 
-### 2. Cranium-Anchored Lip-Motion MR Subtitles (Zero Chin Bounce)
-- **Cranium-Derived Upper-Chest Anchor (`y - 0.32 m`)**: Anchor vertical position comes strictly from eye-line midpoint `(leftEye + rightEye) / 2` (or upper `35%` of the face rect) — **never chin landmark 152** — so subtitles stay stationary while the speaker's jaw moves.
-- **Exposure-Time Pose Registration + One-Euro 3D Filter**: `StagePoseHistory.atCapture(sensorTimestampNs)` interpolates 6DoF HMD pose (position lerp + quaternion slerp) at the exact camera capture clock, then applies a **3D One-Euro adaptive filter** (`minCutoffHz = 1.1 Hz`, `beta = 0.35`, `dCutoffHz = 1.0 Hz`) with a **`2 cm` (`0.02 m`) Euclidean deadzone**.
-- **Lip-Motion `jawOpen` ↔ VAD Speaker Lock**: `LipMotionVadCorrelator` cross-correlates per-face temporal mouth-to-eye `jawOpen` energy against real VAD energy over a `1800 ms` window (`<= 160 ms` exposure skew, `>= 0.55` cosine lock threshold) to bind `SpeakerID <-> FaceTrackID`.
-- **4-Mode Graceful Fallbacks**: Automatically degrades from **Face Track (`Full Space MR Stage`)** -> **1-Pinch / 6DoF Trigger Gaze-Pin `WorldAnchor`** -> **Radial Seat Map (`9 / 10 / 12 / 2 / 3 o'clock`)** -> **Peripheral HUD + `>= 32°` off-FOV edge chevrons**.
+### 2. Caption placement
 
-### 3. PICO OS 6 Multi-Window Cloud Crystal UX & Controller Craft
-- **Three Focused Spatial Views (`<= 3` leading rail items)**:
-  1. **Spatial MR (`空间字幕`)**: Speaker-anchored Cloud Crystal bilingual cards, docked **Self** lower-edge pill, 1-pinch **"钉在此处 / Pin Here"**, **"记住声音 / Remember Voice"** inline rename, Radial Seat Map, and Full Space MR `Stage` (`holovoice_mr_stage`).
-  2. **Immersive Bilingual Dialogue (`剧情视图`)**: Calm bottom-arc live streaming dialogue with real-time translation, quote pinning, and toggleable Backlog.
-  3. **Feishu-Style Calm Transcript (`会议纪要`)**: Ambient live HUD + searchable speaker-grouped transcript drawer, voiceprint roster, **`SRT` / `WebVTT` / `Markdown`** export, and 1-pinch detachable secondary **`HoloVoiceTranscriptWindow`** (`holovoice_transcript_window`, `960×700 dp` planar `WindowContainer`).
-- **6DoF Controllers, Haptics & Compliance**: `ControllerTrackingProvider` (Trigger ray-pin, Y/B Back modal dismiss via `OnBackInvokedCallback`), HyperSense confirmation haptics (zero hover buzz), Simplified Chinese default (`values-zh-rCN/strings.xml` + `web/src/i18n.ts`) with English toggle, `>= 60 dp` hit targets, and `PXRC-Package-R1001` 3-layer `1024×1024` spatial icon (`alpha == 255` inscribed circle).
+The camera path estimates face position from Camera2 results and correlates mouth motion with voice activity when landmarks are available. Projection uses head pose and the selected speaker position. In Full Space the active speaker gets a projected caption card. Users can pin a direction, assign a seat or select a fixed lower HUD. Accuracy depends on the information exposed by the device and lighting.
+
+### 3. Headset controls
+
+The top control switches between captions, dialogue and transcript. Options contains speech and translation settings, voice enrollment, phone input, a detached transcript, and the full-space view. The transcript can be searched and exported as SRT, WebVTT or Markdown. The interface follows the system language with Chinese and English resources.
+
+### 4. Launcher artwork
+
+The native launcher uses the blue rings, three sound bars and white caption bubble first shipped in v0.1.0 and featured on the v0.2.0 release banner. Android builds the adaptive icon from the same three PICO layers. The WebSpatial client uses its original four-color sound bars for the browser tab and installed web app. [Original artwork](https://github.com/Boulea7/holovoice-xr/tree/499b48273fd64f465167aead9047a312deada113/android/app/src/main/res/drawable) · [Release banner](./android/assets/banner-square-1024x1024.png) · [Web icon](./web/public/favicon.svg)
 
 ---
 
@@ -174,6 +176,16 @@ zipalign -c -P 16 4 app/build/outputs/apk/release/app-release-unsigned.apk
 adb -s <adb-serial> install -r -g app/build/outputs/apk/debug/app-debug.apk
 ```
 
+For offline translation, run the following from the repository root. In the headset app, select **本地模型**, choose `HY-MT1.5-1.8B`, and use `http://127.0.0.1:8080/v1/chat/completions`. Tencent’s license for this model excludes the European Union, the United Kingdom, and South Korea. A fresh installation asks you to review the license and confirm your use is eligible before downloading. [Pinned Tencent HY Community License](https://huggingface.co/tencent/HY-MT1.5-1.8B-GGUF/blob/265b2e615a7dc9b06c435dc878829ad99a512ba2/License.txt)
+
+```sh
+python3 scripts/spacepro-offline-translator.py setup
+python3 scripts/spacepro-offline-translator.py start
+python3 scripts/spacepro-offline-translator.py status
+```
+
+首次安装可在确认时取消。已阅读许可并确认适用的自动化部署可使用 `setup --accept-model-license`。已有安装的校验、启动和停止可直接执行。只有首次下载需要联网，模型在头显运行。多台 ADB 设备在线时在命令末尾加 `--serial <设备序列号>`。完成后运行 `python3 scripts/spacepro-offline-translator.py stop` 释放内存，头显重启后可再次运行 `start`。详见[按需翻译工具](./scripts/spacepro-offline-translator.py)。
+
 > Prebuilt `app-debug.apk`, `app-release-unsigned.apk`, and `CGO_ENABLED=0` `holovoice-daemon` binaries (`darwin/arm64`, `linux/arm64`, `linux/amd64`) are published under [GitHub Releases](https://github.com/Boulea7/holovoice-xr/releases).
 
 ### 3. Optional Tier 2 & Tier 3: Mac LAN Offload + Local ASR Worker + Phone QR Companion / 启用 Mac 算力与手机伴侣麦
@@ -197,7 +209,8 @@ go build -o holovoice-daemon ./cmd/holovoice-daemon
 adb -s 127.0.0.1:15555 reverse tcp:9488 tcp:9488
 ```
 
-- **LAN Pairing**: Mint a single-use 6-digit pairing code on loopback (`curl -X POST http://127.0.0.1:9488/api/v1/pair/start`) and enter it on Space Pro to claim a persistent Bearer token, OR open the **Phone Companion QR Modal** on Space Pro and scan `http://<mac-lan-ip>:9488/companion?code=<6-digit>` on any phone browser to turn it into a zero-install interlocutor table mic in 3 seconds.
+- **LAN pairing.** Request a one-time code on the computer. Open the paired computer’s `/companion` page on the phone and enter the code, or scan the pairing QR on the headset. The page enables audio only after the speech engine accepts the pairing. You can pair and read subtitles over plain LAN HTTP. To use a phone microphone, open the same page through an existing HTTPS address trusted by that phone, then allow microphone access in the browser. For testing on the computer that runs the daemon, `http://127.0.0.1:9488/companion` works in a microphone-capable browser. A headset using ADB reverse at a loopback address can reach the Mac engine, but it needs a phone-reachable HTTPS address in Speech and translation to offer a browser-microphone QR.
+- **手机端。** 局域网 HTTP 地址可用于配对、阅读字幕。手机收音需使用手机信任的 HTTPS 地址，点「开始收音」后允许浏览器使用麦克风。若之前已拒绝，可在该网站的浏览器权限设置中开启。
 
 ### 4. Optional Tier 4: Cloud ASR & Translation Providers (Environment Variables Only) / 云端实时配置
 

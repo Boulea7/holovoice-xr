@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import androidx.core.content.ContextCompat
@@ -33,6 +34,7 @@ class PcmAudioStreamer(
         PERMISSION_REQUIRED,
         CONTEXT_MISSING,
         AUDIO_RECORD_UNAVAILABLE,
+        SYSTEM_MUTED,
         READ_FAILURE,
     }
 
@@ -73,6 +75,11 @@ class PcmAudioStreamer(
             return
         }
 
+        val audioManager = context.getSystemService(AudioManager::class.java)
+        if (audioManager?.isMicrophoneMute == true) {
+            onError(CaptureError.SYSTEM_MUTED, RuntimeStrings.systemMicMuted())
+            return
+        }
         streamJob = scope.launch(Dispatchers.IO) {
             runHardwareCapture(
                 preferredMode = sourceMode,
@@ -133,7 +140,16 @@ class PcmAudioStreamer(
                 return
             }
 
+            var nextSilenceCheckMs = 0L
             while (currentCoroutineContext().isActive) {
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now >= nextSilenceCheckMs) {
+                    if (recorder.activeRecordingConfiguration?.isClientSilenced == true) {
+                        onError(CaptureError.SYSTEM_MUTED, RuntimeStrings.systemMicMuted())
+                        break
+                    }
+                    nextSilenceCheckMs = now + 500
+                }
                 val read = recorder.read(shortBuf, 0, shortBuf.size)
                 when {
                     read > 0 -> {

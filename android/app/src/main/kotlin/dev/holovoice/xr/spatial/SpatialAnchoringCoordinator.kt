@@ -137,6 +137,10 @@ class SpatialAnchoringCoordinator(
             controller.closeProviderModal()
             return true
         }
+        if (cur.optionsOpen) {
+            controller.setOptionsOpen(false)
+            return true
+        }
         if (cur.renameSpeakerId != null) {
             controller.cancelRenameSpeaker()
             return true

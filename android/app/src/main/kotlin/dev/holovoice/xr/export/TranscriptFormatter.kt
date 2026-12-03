@@ -5,7 +5,7 @@ import dev.holovoice.xr.model.ExportFormat
 import java.util.Locale
 
 /**
- * Pure-Kotlin SRT, WebVTT, and speaker-grouped Markdown meeting transcript exporters.
+ * Formats the transcript using the same relative timeline as the phone companion.
  */
 object TranscriptFormatter {
 
@@ -13,80 +13,62 @@ object TranscriptFormatter {
         segments: List<CaptionSegment>,
         format: ExportFormat,
         includeTranslation: Boolean = true,
-        sessionTitle: String = "HoloVoice XR Session",
+        sessionTitle: String = "HoloVoice XR Session Transcript",
     ): String = when (format) {
         ExportFormat.SRT -> toSrt(segments, includeTranslation)
         ExportFormat.VTT -> toVtt(segments, includeTranslation)
         ExportFormat.MARKDOWN -> toMarkdown(segments, includeTranslation, sessionTitle)
     }
 
-    fun toSrt(segments: List<CaptionSegment>, includeTranslation: Boolean = true): String {
-        val finalized = normalizedSegments(segments)
-        if (finalized.isEmpty()) return ""
-        val sb = StringBuilder()
-        finalized.forEachIndexed { idx, seg ->
-            val start = seg.startMs.coerceAtLeast(0L)
-            val end = if (seg.endMs > start) seg.endMs else start + 2200L
-            sb.append(idx + 1).append('\n')
-            sb.append(formatTimestamp(start, ',')).append(" --> ").append(formatTimestamp(end, ',')).append('\n')
-            sb.append('[').append(seg.speakerName).append("] ").append(seg.text.trim()).append('\n')
-            if (includeTranslation && !seg.translation.isNullOrBlank()) {
-                sb.append(seg.translation.trim()).append('\n')
-            }
-            sb.append('\n')
-        }
-        return sb.toString().trimEnd() + "\n"
-    }
+    fun toSrt(segments: List<CaptionSegment>, includeTranslation: Boolean = true): String =
+        subtitles(segments, includeTranslation, vtt = false)
 
-    fun toVtt(segments: List<CaptionSegment>, includeTranslation: Boolean = true): String {
-        val finalized = normalizedSegments(segments)
-        val sb = StringBuilder("WEBVTT\n\n")
-        finalized.forEach { seg ->
-            val start = seg.startMs.coerceAtLeast(0L)
-            val end = if (seg.endMs > start) seg.endMs else start + 2200L
-            sb.append(formatTimestamp(start, '.')).append(" --> ").append(formatTimestamp(end, '.')).append('\n')
-            sb.append("<v ").append(seg.speakerName).append(">").append(seg.text.trim()).append('\n')
-            if (includeTranslation && !seg.translation.isNullOrBlank()) {
-                sb.append(seg.translation.trim()).append('\n')
+    fun toVtt(segments: List<CaptionSegment>, includeTranslation: Boolean = true): String =
+        subtitles(segments, includeTranslation, vtt = true)
+
+    private fun subtitles(segments: List<CaptionSegment>, includeTranslation: Boolean, vtt: Boolean): String {
+        val final = normalizedSegments(segments)
+        val origin = final.firstOrNull()?.startMs ?: 0L
+        val separator = if (vtt) '.' else ','
+        return buildString {
+            if (vtt) append("WEBVTT\n\n")
+            final.forEachIndexed { index, segment ->
+                val start = (segment.startMs - origin).coerceAtLeast(0L)
+                val end = (segment.endMs - origin).coerceAtLeast(start + 800L)
+                appendLine(index + 1)
+                append(formatTimestamp(start, separator)).append(" --> ").appendLine(formatTimestamp(end, separator))
+                if (vtt) append("<v ").append(speaker(segment)).append('>')
+                else append(speaker(segment)).append(": ")
+                appendLine(segment.text.trim())
+                if (includeTranslation && !segment.translation.isNullOrBlank()) appendLine(segment.translation.trim())
+                appendLine()
             }
-            sb.append('\n')
         }
-        return sb.toString().trimEnd() + "\n"
     }
 
     fun toMarkdown(
         segments: List<CaptionSegment>,
         includeTranslation: Boolean = true,
-        sessionTitle: String = "HoloVoice XR Session",
+        sessionTitle: String = "HoloVoice XR Session Transcript",
     ): String {
-        val finalized = normalizedSegments(segments)
-        val sb = StringBuilder()
-        sb.append("# ").append(sessionTitle).append("\n\n")
-        if (finalized.isEmpty()) {
-            sb.append("_No captions captured yet._\n")
-            return sb.toString()
-        }
-
-        val participants = finalized.map { it.speakerName }.distinct()
-        sb.append("- **Participants:** ").append(participants.joinToString(", ")).append('\n')
-        sb.append("- **Utterances:** ").append(finalized.size).append("\n\n")
-        sb.append("## Transcript\n\n")
-
-        var lastSpeakerId: String? = null
-        finalized.forEach { seg ->
-            val ts = formatShortClock(seg.startMs.coerceAtLeast(0L))
-            if (seg.speakerId != lastSpeakerId) {
-                val roleBadge = if (seg.isSelf) " _(Self)_" else ""
-                sb.append("### ").append(seg.speakerName).append(roleBadge).append(" · `").append(ts).append("`\n\n")
-                lastSpeakerId = seg.speakerId
-            }
-            sb.append("- ").append(seg.text.trim()).append('\n')
-            if (includeTranslation && !seg.translation.isNullOrBlank()) {
-                sb.append("  > ").append(seg.translation.trim()).append('\n')
+        val final = normalizedSegments(segments)
+        val origin = final.firstOrNull()?.startMs ?: 0L
+        return buildString {
+            append("# ").appendLine(sessionTitle).appendLine()
+            if (final.isEmpty()) appendLine("_No captions recorded yet._")
+            for (segment in final) {
+                append("- **[").append(formatShortClock(segment.startMs - origin)).append("] ").append(speaker(segment))
+                if (segment.isSelf) append(" (Self)")
+                append("**")
+                if (segment.lang.isNotEmpty()) append(" `[").append(segment.lang).append("]`")
+                append(": ").appendLine(segment.text.trim())
+                if (includeTranslation && !segment.translation.isNullOrBlank()) append("  > ").appendLine(segment.translation.trim())
             }
         }
-        return sb.toString().trimEnd() + "\n"
     }
+
+    private fun speaker(segment: CaptionSegment): String =
+        segment.speakerName.ifBlank { segment.speakerId.ifBlank { "Speaker" } }
 
     fun formatTimestamp(ms: Long, millisSeparator: Char): String {
         val clamped = ms.coerceAtLeast(0L)
@@ -114,6 +96,6 @@ object TranscriptFormatter {
 
     private fun normalizedSegments(segments: List<CaptionSegment>): List<CaptionSegment> =
         segments
-            .filter { it.text.isNotBlank() }
+            .filter { (it.isFinal || it.retainedAtStop) && it.text.isNotBlank() }
             .sortedBy { it.startMs }
 }

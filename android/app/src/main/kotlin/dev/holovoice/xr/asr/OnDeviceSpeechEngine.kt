@@ -96,10 +96,10 @@ class OnDeviceSpeechEngine(
     private val utteranceCounter = AtomicLong(0L)
 
     @Volatile
-    private var vad: Vad? = null
+    private var vad: VadInput? = null
 
-    @Volatile
-    private var vadWindowSize: Int = 256
+    private var newVadInput: (() -> VadInput)? = null
+    private var enrollmentVad: VadInput? = null
 
     @Volatile
     private var onlineRecognizer: OnlineRecognizer? = null
@@ -116,8 +116,16 @@ class OnDeviceSpeechEngine(
     @Volatile
     private var listener: Listener? = null
 
-    private val vadRemainder = FloatArray(1024)
-    private var vadRemainderLen = 0
+    @Volatile private var sessionGeneration = 0L
+    private var acceptingCaptionAudio = true
+    private var workerGeneration = 0L
+    private var lastInputTimestampMs = 0L
+    private var finishingOnlineInput = false
+    @Synchronized
+    private fun notifyCaption(action: (Listener) -> Unit) {
+        if (workerGeneration == sessionGeneration) listener?.let(action)
+    }
+
     private var activeUtteranceId: String? = null
     private var activeUtteranceStartMs: Long = 0L
     private var lastEmittedPartialText: String = ""
@@ -125,7 +133,6 @@ class OnDeviceSpeechEngine(
     private var speechRmsFrames = 0
 
     // Real VAD-gated wearer voiceprint enrollment session (>= 2.5s real speech, zero synthetic waves!)
-    private var enrollingActive = false
     private var enrollTargetMs = 2500L
     private var enrollVoicedSamples = ArrayList<Float>(48_000)
     private var enrollRawShorts = ArrayList<Short>(48_000)
@@ -154,8 +161,8 @@ class OnDeviceSpeechEngine(
 
             try {
                 // 1. Initialize VAD (prefer TEN-VAD 256-sample window, fallback Silero VAD v5 512-sample window)
+                val windowSize = if (pack.tenVadPath != null) 256 else 512
                 val vadConfig = if (pack.tenVadPath != null) {
-                    vadWindowSize = 256
                     VadModelConfig(
                         tenVadModelConfig = TenVadModelConfig(
                             model = pack.tenVadPath,
@@ -171,7 +178,6 @@ class OnDeviceSpeechEngine(
                         debug = false,
                     )
                 } else {
-                    vadWindowSize = 512
                     VadModelConfig(
                         sileroVadModelConfig = SileroVadModelConfig(
                             model = pack.sileroVadPath!!,
@@ -187,7 +193,9 @@ class OnDeviceSpeechEngine(
                         debug = false,
                     )
                 }
-                vad = Vad(assetManager = null, config = vadConfig)
+                val createVad = { VadInput(Vad(assetManager = null, config = vadConfig), windowSize) }
+                vad = createVad()
+                newVadInput = createVad
 
                 // 2. Initialize 1st-Pass Streaming Bilingual ZH-EN + Punctuation ASR (X-ASR 480ms Zipformer)
                 if (pack.canRunStreamingAsr) {
@@ -283,43 +291,64 @@ class OnDeviceSpeechEngine(
                 onFailed(RuntimeStrings.campplusModelMissing(OfflineModelRegistry.CAMPPLUS_FILE))
                 return@execute
             }
-            enrollingActive = true
+            clearEnrollment()
+            enrollmentVad = runCatching { newVadInput?.invoke() }.getOrNull()
+            if (enrollmentVad == null) {
+                onFailed(RuntimeStrings.vadNotReadyForEnroll())
+                return@execute
+            }
             enrollTargetMs = targetVoicedMs.coerceAtLeast(2500L)
-            enrollVoicedSamples.clear()
-            enrollRawShorts.clear()
             onEnrollProgress = onProgress
             onEnrollComplete = onComplete
             onEnrollFailed = onFailed
-            vad?.reset()
-            vadRemainderLen = 0
         }
     }
 
     fun cancelVoiceprintEnrollment() {
+        worker.execute { clearEnrollment() }
+    }
+
+    private fun clearEnrollment() {
+        enrollmentVad?.detector?.release()
+        enrollmentVad = null
+        enrollVoicedSamples.clear()
+        enrollRawShorts.clear()
+        onEnrollProgress = null
+        onEnrollComplete = null
+        onEnrollFailed = null
+    }
+
+    /** Only the headset recorder supplies these samples. Phone and replay audio use acceptAudio. */
+    fun acceptEnrollmentAudio(floatSamples: FloatArray, rawShorts: ShortArray, rms: Float) {
+        if (!initialized.get() || floatSamples.isEmpty()) return
+        val floats = floatSamples.copyOf()
+        val shorts = rawShorts.copyOf()
         worker.execute {
-            enrollingActive = false
-            enrollVoicedSamples.clear()
-            enrollRawShorts.clear()
-            onEnrollProgress = null
-            onEnrollComplete = null
-            onEnrollFailed = null
+            val input = enrollmentVad ?: return@execute
+            val speech = input.detect(floats)
+            while (!input.detector.empty()) input.detector.pop()
+            handleEnrollmentFrame(floats, shorts, rms, speech)
         }
     }
 
     /**
      * Feeds a real 16kHz PCM chunk into the serialized on-device pipeline.
      */
+    @Synchronized
     fun acceptAudio(
         floatSamples: FloatArray,
-        rawShorts: ShortArray,
+        @Suppress("UNUSED_PARAMETER") rawShorts: ShortArray,
         rms: Float,
         timestampMs: Long = System.currentTimeMillis(),
+        generation: Long = sessionGeneration,
     ) {
-        if (!initialized.get() || floatSamples.isEmpty()) return
+        if (!initialized.get() || floatSamples.isEmpty() || !acceptingCaptionAudio || generation != sessionGeneration) return
         val floatsCopy = floatSamples.copyOf()
-        val shortsCopy = rawShorts.copyOf()
         worker.execute {
-            processAudioInternal(floatsCopy, shortsCopy, rms, timestampMs)
+            if (generation != sessionGeneration) return@execute
+            workerGeneration = generation
+            lastInputTimestampMs = timestampMs
+            processAudioInternal(floatsCopy, rms, timestampMs)
         }
     }
 
@@ -346,18 +375,69 @@ class OnDeviceSpeechEngine(
         }
     }
 
-    fun resetSession() {
+    @Synchronized
+    fun resetSession(generation: Long = sessionGeneration + 1) {
+        sessionGeneration = generation
+        acceptingCaptionAudio = true
+        worker.execute { resetCaptionDecoder() }
+    }
+
+    /** Queue after all accepted PCM. Source changes invalidate this generation immediately. */
+    @Synchronized
+    fun finishSession(onDrained: () -> Unit) {
+        acceptingCaptionAudio = false
+        val generation = sessionGeneration
         worker.execute {
-            vad?.reset()
-            vadRemainderLen = 0
-            onlineRecognizer?.let { rec ->
-                onlineStream?.let { st -> rec.reset(st) }
+            try {
+                val input = vad
+                if (generation == sessionGeneration && input != null && lastInputTimestampMs != 0L) {
+                    workerGeneration = generation
+                    val decoder = onlineRecognizer
+                    val stream = onlineStream
+                    lastEmittedPartialText = ""
+                    if (activeUtteranceId != null && decoder != null && stream != null) {
+                        finishingOnlineInput = true
+                        lastEmittedPartialText = runCatching {
+                            stream.inputFinished()
+                            while (decoder.isReady(stream)) decoder.decode(stream)
+                            cleanAsrText(decoder.getResult(stream).text)
+                        }.getOrDefault("")
+                    }
+                    input.flush()
+                    drainVad(input.detector, lastInputTimestampMs)
+                }
+            } catch (_: Exception) {
+                // The controller retained the visible, explicitly unconfirmed hypothesis at stop.
+            } finally {
+                if (finishingOnlineInput) {
+                    runCatching { onlineStream?.release() }
+                    onlineStream = runCatching { onlineRecognizer?.createStream() }.getOrNull()
+                    finishingOnlineInput = false
+                }
+                try { resetCaptionDecoder() } finally { onDrained() }
             }
-            activeUtteranceId = null
-            lastEmittedPartialText = ""
-            speechRmsAccum = 0.0
-            speechRmsFrames = 0
         }
+    }
+
+    private fun resetCaptionDecoder() {
+        vad?.let { input ->
+            if (runCatching { input.reset() }.isFailure) {
+                runCatching { input.detector.release() }
+                vad = runCatching { newVadInput?.invoke() }.getOrNull()
+            }
+        }
+        onlineStream?.let { stream ->
+            if (runCatching { onlineRecognizer?.reset(stream) }.isFailure) {
+                runCatching { stream.release() }
+                onlineStream = runCatching { onlineRecognizer?.createStream() }.getOrNull()
+            }
+        }
+        activeUtteranceId = null
+        activeUtteranceStartMs = 0L
+        lastInputTimestampMs = 0L
+        lastEmittedPartialText = ""
+        speechRmsAccum = 0.0
+        speechRmsFrames = 0
     }
 
     fun release() {
@@ -366,8 +446,8 @@ class OnDeviceSpeechEngine(
 
     private fun releaseInternal() {
         initialized.set(false)
-        enrollingActive = false
-        vadRemainderLen = 0
+        clearEnrollment()
+        newVadInput = null
         runCatching { onlineStream?.release() }
         onlineStream = null
         runCatching { onlineRecognizer?.release() }
@@ -376,55 +456,52 @@ class OnDeviceSpeechEngine(
         offlineRecognizer = null
         runCatching { speakerExtractor?.release() }
         speakerExtractor = null
-        runCatching { vad?.release() }
+        runCatching { vad?.detector?.release() }
         vad = null
     }
 
-    private fun processAudioInternal(
-        samples: FloatArray,
-        rawShorts: ShortArray,
-        rms: Float,
-        timestampMs: Long,
-    ) {
-        val activeVad = vad ?: return
-        var offset = 0
-        var speechDetectedInChunk = false
-        val win = vadWindowSize.coerceAtLeast(256)
+    /** Each source has a detector and its own unfinished window. JNI access stays on the worker. */
+    private class VadInput(val detector: Vad, windowSize: Int) {
+        private val window = FloatArray(windowSize)
+        private var length = 0
 
-        while (offset < samples.size) {
-            val need = win - vadRemainderLen
-            val take = minOf(need, samples.size - offset)
-            System.arraycopy(samples, offset, vadRemainder, vadRemainderLen, take)
-            vadRemainderLen += take
-            offset += take
-
-            if (vadRemainderLen == win) {
-                val frame = vadRemainder.copyOf(win)
-                vadRemainderLen = 0
-                activeVad.acceptWaveform(frame)
-                if (activeVad.isSpeechDetected()) {
-                    speechDetectedInChunk = true
+        fun detect(samples: FloatArray): Boolean {
+            var offset = 0
+            var speech = false
+            while (offset < samples.size) {
+                val count = minOf(window.size - length, samples.size - offset)
+                samples.copyInto(window, length, offset, offset + count)
+                length += count
+                offset += count
+                if (length == window.size) {
+                    detector.acceptWaveform(window)
+                    length = 0
+                    if (detector.isSpeechDetected()) speech = true
                 }
             }
+            return speech || detector.isSpeechDetected()
         }
 
-        val vadActive = speechDetectedInChunk || activeVad.isSpeechDetected()
-        listener?.onVadSignal(
-            VadFrameSignal(
-                speechActive = vadActive,
-                energy = rms,
-                timestampMs = timestampMs,
-            ),
-        )
+        fun reset() {
+            length = 0
+            detector.reset()
+        }
 
-        if (enrollingActive) {
-            handleEnrollmentFrame(samples, rawShorts, rms, vadActive)
-            // Drain any queued VAD segments so memory doesn't accumulate during enrollment
-            while (!activeVad.empty()) {
-                activeVad.pop()
+        fun flush() {
+            if (length > 0) {
+                window.fill(0f, fromIndex = length)
+                detector.acceptWaveform(window)
+                length = 0
             }
-            return
+            detector.flush()
         }
+    }
+
+    private fun processAudioInternal(samples: FloatArray, rms: Float, timestampMs: Long) {
+        val input = vad ?: return
+        val activeVad = input.detector
+        val vadActive = input.detect(samples)
+        notifyCaption { it.onVadSignal(VadFrameSignal(vadActive, rms, timestampMs)) }
 
         // 1st-Pass Streaming Partial Decode while speech is active
         val rec = onlineRecognizer
@@ -449,7 +526,7 @@ class OnDeviceSpeechEngine(
             val uttId = activeUtteranceId
             if (uttId != null && partialText.isNotEmpty() && partialText != lastEmittedPartialText) {
                 lastEmittedPartialText = partialText
-                listener?.onPartial(
+                val partial =
                     PartialRecognition(
                         utteranceId = uttId,
                         text = partialText,
@@ -457,12 +534,16 @@ class OnDeviceSpeechEngine(
                         startMs = activeUtteranceStartMs,
                         timestampMs = timestampMs,
                         rms = rms,
-                    ),
-                )
+                    )
+                notifyCaption { it.onPartial(partial) }
             }
         }
 
         // Drain completed VAD speech segments -> 2nd-Pass SenseVoiceSmall + 192-dim CAM++ Embedding
+        drainVad(activeVad, timestampMs)
+    }
+
+    private fun drainVad(activeVad: Vad, timestampMs: Long) {
         while (!activeVad.empty()) {
             val segment = activeVad.front()
             activeVad.pop()
@@ -510,12 +591,7 @@ class OnDeviceSpeechEngine(
             val centroid = SpeakerClusteringEngine.averageAndNormalizeEmbeddings(embeddings)
             val completeCb = onEnrollComplete
             val failCb = onEnrollFailed
-            enrollingActive = false
-            enrollVoicedSamples.clear()
-            enrollRawShorts.clear()
-            onEnrollProgress = null
-            onEnrollComplete = null
-            onEnrollFailed = null
+            clearEnrollment()
 
             if (centroid.isEmpty()) {
                 failCb?.invoke(RuntimeStrings.enrollExtractionFailed())
@@ -546,7 +622,7 @@ class OnDeviceSpeechEngine(
         val avgRms = if (speechRmsFrames > 0) (speechRmsAccum / speechRmsFrames).toFloat() else computeFloatRms(segmentSamples)
 
         // Reset streaming state cleanly for next utterance
-        onlineRecognizer?.let { rec ->
+        if (!finishingOnlineInput) onlineRecognizer?.let { rec ->
             onlineStream?.let { st -> rec.reset(st) }
         }
         activeUtteranceId = null
@@ -588,7 +664,7 @@ class OnDeviceSpeechEngine(
                     confidence = 0.95f
                 }
             } catch (t: Throwable) {
-                listener?.onError(RuntimeStrings.senseVoiceSecondPassWarning(t.message))
+                notifyCaption { it.onError(RuntimeStrings.senseVoiceSecondPassWarning(t.message)) }
             } finally {
                 runCatching { offStream.release() }
             }
@@ -599,7 +675,7 @@ class OnDeviceSpeechEngine(
         // Extract 192-dim CAM++ speaker embedding (clustering engine enforces >= 1.0s clean speech rule)
         val embedding = if (durationMs >= 800L) extractSpeakerEmbedding(segmentSamples) else emptyList()
 
-        listener?.onFinal(
+        val final =
             FinalRecognition(
                 utteranceId = uttId,
                 text = finalText,
@@ -611,8 +687,8 @@ class OnDeviceSpeechEngine(
                 speechDurationMs = durationMs,
                 rms = avgRms,
                 speakerEmbedding = embedding,
-            ),
-        )
+            )
+        notifyCaption { it.onFinal(final) }
     }
 
     companion object {

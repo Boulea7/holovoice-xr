@@ -1,15 +1,23 @@
 package dev.holovoice.xr.platform
 
 import android.Manifest
+import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
+import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.pico.spatial.ui.platform.stub.SpatialLaunchActivity
+import dev.holovoice.xr.R
+import dev.holovoice.xr.export.TranscriptDocument
 import dev.holovoice.xr.hooks.HoloVoiceOsHooks
 import dev.holovoice.xr.model.DisplayMode
 import dev.holovoice.xr.spatial.SpatialAnchoringCoordinator
@@ -26,15 +34,30 @@ import java.lang.ref.WeakReference
 class LaunchActivity : SpatialLaunchActivity() {
 
     private var backInvokedCallback: OnBackInvokedCallback? = null
+    private var exportTicket: String? = null
+    private val saveTranscript = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val name = exportTicket ?: return@registerForActivityResult
+        exportTicket = null
+        HoloVoiceController.shared.onExportDestination(
+            name, result.data?.data, cancelled = result.resultCode == Activity.RESULT_CANCELED,
+            approved = result.resultCode == Activity.RESULT_OK,
+        )
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         activeActivityRef = WeakReference(this)
+        exportTicket = savedInstanceState?.getString("transcriptPickerTicket")
 
         registerBackInterception()
-        syncPermissionStateAndPromptOnFirstLaunch()
+        reportCurrentPermissions()
         SpatialAnchoringCoordinator.shared.start(this, HoloVoiceController.shared)
         handleIncomingIntent(intent)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        exportTicket?.let { outState.putString("transcriptPickerTicket", it) }
+        super.onSaveInstanceState(outState)
     }
 
     override fun onResume() {
@@ -44,6 +67,10 @@ class LaunchActivity : SpatialLaunchActivity() {
     }
 
     override fun onDestroy() {
+        if (isFinishing && !isChangingConfigurations) {
+            exportTicket?.let { HoloVoiceController.shared.onExportDestination(it, null, cancelled = true, approved = false) }
+            exportTicket = null
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             backInvokedCallback?.let { cb ->
                 runCatching { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(cb) }
@@ -69,6 +96,12 @@ class LaunchActivity : SpatialLaunchActivity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQ_RUNTIME_PERMISSIONS) {
             reportCurrentPermissions()
+            if (permissions.isEmpty() || Manifest.permission.RECORD_AUDIO in permissions) {
+                HoloVoiceController.shared.onMicrophonePermissionResult(isGranted(Manifest.permission.RECORD_AUDIO))
+            }
+            if (grantResults.isEmpty() || grantResults.any { it != PackageManager.PERMISSION_GRANTED }) {
+                Toast.makeText(this, R.string.perm_access_disabled_hint, Toast.LENGTH_LONG).show()
+            }
         }
     }
 
@@ -85,23 +118,6 @@ class LaunchActivity : SpatialLaunchActivity() {
                 OnBackInvokedDispatcher.PRIORITY_DEFAULT,
                 cb,
             )
-        }
-    }
-
-    private fun syncPermissionStateAndPromptOnFirstLaunch() {
-        reportCurrentPermissions()
-        val missing = buildList {
-            if (!isGranted(Manifest.permission.RECORD_AUDIO)) add(Manifest.permission.RECORD_AUDIO)
-            if (!isGranted(Manifest.permission.CAMERA)) add(Manifest.permission.CAMERA)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                !isGranted(Manifest.permission.POST_NOTIFICATIONS)
-            ) {
-                add(Manifest.permission.POST_NOTIFICATIONS)
-            }
-        }
-        if (missing.isNotEmpty() && !promptedThisProcess) {
-            promptedThisProcess = true
-            ActivityCompat.requestPermissions(this, missing.toTypedArray(), REQ_RUNTIME_PERMISSIONS)
         }
     }
 
@@ -146,9 +162,22 @@ class LaunchActivity : SpatialLaunchActivity() {
     companion object {
         private const val REQ_RUNTIME_PERMISSIONS = 9488
         @Volatile
-        private var promptedThisProcess = false
-        @Volatile
         private var activeActivityRef: WeakReference<LaunchActivity?> = WeakReference(null)
+
+        internal fun chooseExportDestination(document: TranscriptDocument): Boolean {
+            val host = foregroundActivity() ?: return false
+            if (host.exportTicket != null) return false
+            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType(document.format.mimeType).putExtra(Intent.EXTRA_TITLE, document.name)
+            host.exportTicket = document.name
+            return try {
+                host.saveTranscript.launch(intent)
+                true
+            } catch (_: RuntimeException) {
+                host.exportTicket = null
+                false
+            }
+        }
 
         fun requestMicrophonePermission(): Boolean =
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO))
@@ -159,9 +188,21 @@ class LaunchActivity : SpatialLaunchActivity() {
         fun requestAllCorePermissions(): Boolean =
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA))
 
+        fun openAppSettings() {
+            val activity = foregroundActivity() ?: return
+            val details = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", activity.packageName, null))
+            try {
+                activity.startActivity(details)
+            } catch (_: ActivityNotFoundException) {
+                activity.startActivity(Intent(Settings.ACTION_SETTINGS))
+            }
+        }
+
+        private fun foregroundActivity(): LaunchActivity? =
+            activeActivityRef.get()?.takeUnless { it.isFinishing || it.isDestroyed }
+
         private fun requestPermissions(permissions: Array<String>): Boolean {
-            val activity = activeActivityRef.get() ?: return false
-            if (activity.isFinishing || activity.isDestroyed) return false
+            val activity = foregroundActivity() ?: return false
             ActivityCompat.requestPermissions(activity, permissions, REQ_RUNTIME_PERMISSIONS)
             return true
         }

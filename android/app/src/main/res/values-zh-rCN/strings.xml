@@ -3,8 +3,8 @@
     <string name="app_name">HoloVoice XR</string>
 
     <!-- 左侧竖排主视图（严格 <= 3 项） -->
-    <string name="mode_spatial_mr">空间字幕</string>
-    <string name="mode_galgame_vn">剧情视图</string>
+    <string name="mode_spatial_mr">字幕</string>
+    <string name="mode_galgame_vn">对话</string>
     <string name="mode_feishu_calm">会议纪要</string>
 
     <!-- 四级算力层级 -->
@@ -16,13 +16,13 @@
     <!-- 底部悬浮控制胶囊 -->
     <string name="action_mic_live">收音中</string>
     <string name="action_mic_muted">已静音</string>
-    <string name="action_bilingual_on">双语实时</string>
-    <string name="action_bilingual_off">仅原文</string>
+    <string name="action_bilingual_on">关闭翻译</string>
+    <string name="action_bilingual_off">开启翻译</string>
     <string name="action_register_voice">我的声纹</string>
-    <string name="action_providers">引擎设置</string>
-    <string name="action_phone_companion">手机伴侣麦</string>
-    <string name="action_popout_transcript">独立纪要窗</string>
-    <string name="action_full_stage">全空间 MR</string>
+    <string name="action_providers">语音与翻译</string>
+    <string name="action_phone_companion">手机麦克风</string>
+    <string name="action_popout_transcript">独立记录窗口</string>
+    <string name="action_full_stage">进入混合现实</string>
 
     <!-- 顶部连接与算力状态 -->
     <string name="status_on_device_ready">离线端侧就绪 · 零网络运行</string>
@@ -31,20 +31,22 @@
     <string name="status_connecting">正在连接语音识别引擎…</string>
     <string name="status_connected">已连接 · %1$s</string>
     <string name="status_reconnecting">正在重连（端侧兜底已就绪）…</string>
-    <string name="status_error">语音引擎暂不可达</string>
+    <string name="status_error">字幕未能启动</string>
     <string name="status_idle">准备收音</string>
 
     <!-- 运行时权限引导 -->
     <string name="perm_title">开启真实麦克风与空间感知</string>
     <string name="perm_subtitle">HoloVoice XR 全程基于真实人声识别，无虚构演示字幕。请授予麦克风权限开启实时双语字幕，并可选开启相机实现人脸追踪锚定。</string>
-    <string name="perm_grant_mic">授予麦克风权限</string>
-    <string name="perm_grant_camera">开启相机人脸追踪</string>
+    <string name="perm_grant_mic">启用麦克风</string>
+    <string name="perm_grant_camera">用相机定位说话人</string>
+    <string name="perm_system_settings">应用权限与通知</string>
+    <string name="perm_access_disabled_hint">权限未开启。你可以重试，或在设置中选择「应用权限与通知」。</string>
     <string name="perm_mic_granted">麦克风已授权</string>
     <string name="perm_camera_granted">相机追踪已就绪</string>
     <string name="perm_camera_optional_hint">未开相机时，注视钉选 WorldAnchor 与径向座次始终可用。</string>
 
     <!-- 多模式 3D 说话人锚定 -->
-    <string name="spatial_mr_title">空间说话人原位字幕</string>
+    <string name="spatial_mr_title">实时字幕</string>
     <string name="anchor_mode_face">人脸追踪</string>
     <string name="anchor_mode_gaze">注视钉选</string>
     <string name="anchor_mode_seat">径向座次</string>
@@ -59,10 +61,10 @@
     <string name="spatial_self_waiting">你自己的发言会柔和停靠在视野下缘，不遮挡对面说话人的字幕卡。</string>
     <string name="spatial_off_fov_left">左侧发言</string>
     <string name="spatial_off_fov_right">右侧发言</string>
-    <string name="spatial_waiting_title">正在聆听周围真实人声</string>
-    <string name="spatial_waiting_subtitle">当有人走近开口说话时，双语字幕卡将稳稳附着在其胸前上方，不随开口跳动。</string>
-    <string name="spatial_models_missing_title">端侧离线语音模型尚未安装</string>
-    <string name="spatial_models_missing_hint">可在 Mac 运行 scripts/push-offline-models.sh 推送模型，或在引擎设置中切换 Mac 算力 / 云端实时。</string>
+    <string name="spatial_waiting_title">正在聆听</string>
+    <string name="spatial_waiting_subtitle">有人说话时，识别出的文字会显示在这里。</string>
+    <string name="spatial_models_missing_title">需要离线语音模型</string>
+    <string name="spatial_models_missing_hint">在电脑运行 scripts/push-offline-models.sh 安装模型，再点「重新检查」。也可以选择其他语音来源。</string>
     <string name="spatial_radial_title">径向座次分配</string>
     <string name="spatial_radial_hint">会议无相机模式下，点选说话人并一键分配 9 / 10 / 12 / 2 / 3 点钟位置：</string>
     <string name="seat_9">9点位</string>
@@ -70,16 +72,16 @@
     <string name="seat_12">12点位</string>
     <string name="seat_2">2点位</string>
     <string name="seat_3">3点位</string>
-    <string name="face_status_active">SpatialML / 相机颅骨追踪运行中</string>
-    <string name="face_status_fallback">共享空间 · 注视钉选与径向座次就绪</string>
-    <string name="face_status_perm">未授权相机 · 已自动使用注视钉选 / 径向座次</string>
+    <string name="face_status_active">正在追踪人脸</string>
+    <string name="face_status_fallback">手动定位</string>
+    <string name="face_status_perm">相机已关闭</string>
     <string name="spatial_exit_stage">返回主窗口</string>
 
     <!-- 沉浸式剧情双语字幕模式 -->
     <string name="galgame_title">沉浸式双语剧情字幕</string>
     <string name="galgame_backlog">历史回看</string>
     <string name="galgame_hide_backlog">收起回看</string>
-    <string name="galgame_waiting">正在聆听房间内真实语音，原文与实时译文将同步流式呈现。</string>
+    <string name="galgame_waiting">识别出的对话会显示在这里。</string>
     <string name="galgame_streaming">识别中…</string>
     <string name="galgame_locked">已定稿</string>
     <string name="galgame_pin_quote">收藏金句</string>
@@ -98,7 +100,7 @@
     <string name="feishu_export_vtt">导出 VTT</string>
     <string name="feishu_export_md">导出 MD</string>
     <string name="feishu_export_preview">%1$s 导出预览</string>
-    <string name="feishu_waiting">冷静实时字幕已就绪，等待人声输入…</string>
+    <string name="feishu_waiting">本次谈话的文字记录会显示在这里。</string>
     <string name="feishu_empty_transcript">当前筛选条件下暂无转录记录。</string>
     <string name="feishu_roster_title">已识别声纹列表</string>
 
@@ -114,19 +116,19 @@
     <string name="voiceprint_reset">清除声纹</string>
 
     <!-- 引擎、算力层级与翻译设置弹窗 -->
-    <string name="provider_title">算力层级、语音引擎与翻译设置</string>
+    <string name="provider_title">语音与翻译</string>
     <string name="provider_daemon_url">Mac / 局域网引擎地址（支持 mDNS 自动发现）</string>
-    <string name="provider_pairing_token">配对令牌（可选 Bearer Token）</string>
-    <string name="provider_translation_section">无 GMS 实时翻译后端</string>
+    <string name="provider_pairing_token">配对令牌</string>
+    <string name="provider_translation_section">翻译</string>
     <string name="provider_translation_endpoint">本地模型 / 翻译接口地址</string>
-    <string name="provider_audio_source">麦克风拾音模式（保留对面人声）</string>
-    <string name="provider_auto_route">自动算力容灾切换</string>
+    <string name="provider_audio_source">头显拾音方式</string>
+    <string name="provider_auto_route">断线时使用离线识别</string>
     <string name="provider_connect">保存并应用</string>
     <string name="provider_cancel">关闭</string>
     <string name="provider_close_settings">关闭设置</string>
     <string name="provider_stereo_split">双发 USB 立体声左右分轨</string>
-    <string name="provider_ready">就绪</string>
-    <string name="provider_setup_needed">需配置</string>
+    <string name="provider_ready">可用</string>
+    <string name="provider_setup_needed">待配置</string>
     <string name="provider_mdns_discovered">局域网已发现：</string>
 
     <!-- 手机伴侣麦二维码配对弹窗 -->
@@ -136,4 +138,51 @@
     <string name="companion_web_url">手机扫码访问地址：</string>
     <string name="companion_connected">手机伴侣麦已连接：%1$s</string>
     <string name="companion_waiting">等待手机扫码接入局域网…</string>
+    <string name="caption_options">选项</string>
+    <string name="caption_pause">暂停字幕</string>
+    <string name="caption_start">开始字幕</string>
+    <string name="caption_starting">正在启动字幕…</string>
+    <string name="caption_wait_phone">等待手机音频</string>
+    <string name="caption_retry_hint">请检查麦克风，或更换语音来源。</string>
+    <string name="caption_start_hint">把身边的谈话转成文字。</string>
+    <string name="caption_original">仅显示原文</string>
+    <string name="caption_translation_unavailable">显示原文 · 翻译尚未验证</string>
+    <string name="caption_translate_to">译为 %1$s</string>
+    <string name="caption_source_line">%1$s  ·  %2$s</string>
+    <string name="caption_recheck">重新检查</string>
+    <string name="caption_placement">字幕位置</string>
+    <string name="provider_speech_source">语音来源</string>
+    <string name="provider_enabled">开</string>
+    <string name="provider_disabled">关</string>
+    <string name="caption_loading_models">正在加载语音模型…</string>
+    <string name="caption_model_failed">语音模型加载失败</string>
+    <string name="provider_advanced">连接与拾音设置</string>
+    <string name="provider_hide_details">收起连接与拾音设置</string>
+    <string name="provider_pairing_code">配对码</string>
+    <string name="provider_cloud_key">直连语音服务密钥（可选）</string>
+    <string name="provider_cloud_app_key">豆包应用密钥</string>
+    <string name="provider_custom_endpoint_required">请输入 HTTP 或 HTTPS 翻译服务地址。</string>
+    <string name="provider_translation_key">翻译服务密钥</string>
+    <string name="provider_translation_model">翻译模型</string>
+    <string name="provider_translation_service">翻译服务</string>
+    <string name="provider_toggle_status">%1$s · %2$s</string>
+    <string name="companion_web_hint">用手机扫码，然后允许页面使用麦克风。</string>
+    <string name="companion_no_web">如需用手机浏览器收音，请在「语音与翻译」填入已配对电脑可访问的 HTTPS 地址。原生麦克风客户端也可直接连接头显接收器。</string>
+    <string name="companion_native_endpoint">原生麦克风客户端地址 %1$s</string>
+    <string name="companion_use">使用手机麦克风</string>
+    <string name="companion_receiver_start_hint">选择「使用手机麦克风」可启动头显接收器。</string>
+    <string name="caption_direction_left">左侧</string>
+    <string name="caption_direction_right">右侧</string>
+    <string name="caption_direction_front">前方</string>
+    <string name="caption_speaker_options">说话人选项</string>
+    <string name="caption_input_level">麦克风电平</string>
+    <string name="export_finishing_caption">正在处理最后一句字幕…</string>
+    <string name="export_choosing">请选择字幕的保存位置。</string>
+    <string name="export_writing">正在保存…</string>
+    <string name="export_cancelled">已取消保存，预览已保留。</string>
+    <string name="export_failed">文件未保存成功。预览已保留，可选择其他位置重试。</string>
+    <string name="export_saved">已保存到所选位置。</string>
+    <string name="export_another">另存一份</string>
+    <string name="export_choose_file">选择保存位置</string>
+    <string name="export_snapshot_gone">这份导出预览已失效，请重新打开字幕并导出。</string>
 </resources>

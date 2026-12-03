@@ -25,6 +25,54 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+func TestLocalWorkerReadinessRequiresAudioTransport(t *testing.T) {
+	metadata := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "backend": "sherpa"})
+	}))
+	defer metadata.Close()
+	for _, tc := range []struct {
+		name  string
+		audio bool
+	}{{"HTTP only", false}, {"HTTP and audio", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			audio := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if !tc.audio {
+					http.Error(w, "offline", http.StatusServiceUnavailable)
+					return
+				}
+				upgrader := websocket.Upgrader{}
+				conn, err := upgrader.Upgrade(w, r, nil)
+				if err == nil {
+					defer conn.Close()
+					_, _, _ = conn.ReadMessage()
+				}
+			}))
+			defer audio.Close()
+			s := NewServer(Options{
+				LocalASRURL:     "ws" + strings.TrimPrefix(audio.URL, "http") + "/ws/asr",
+				LocalASRHTTPURL: metadata.URL,
+				DBPath:          "none",
+			})
+			if err := s.Start(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			response := httptest.NewRecorder()
+			s.Handler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/health", nil))
+			var health struct {
+				LocalWorker providers.LocalWorkerStatus `json:"local_worker"`
+				Ready       map[string]bool             `json:"providers_ready"`
+			}
+			if err := json.Unmarshal(response.Body.Bytes(), &health); err != nil {
+				t.Fatal(err)
+			}
+			if health.LocalWorker.Backend != "sherpa" || health.LocalWorker.Connected != tc.audio || health.Ready["local"] != tc.audio {
+				t.Fatalf("unexpected worker readiness: %+v", health)
+			}
+		})
+	}
+}
+
 func makeTonePCM16(freqHz, durSec, amp float64, sr int) []byte {
 	n := int(float64(sr) * durSec)
 	out := make([]byte, n*2)

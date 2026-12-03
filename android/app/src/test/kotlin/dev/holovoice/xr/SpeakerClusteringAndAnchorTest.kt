@@ -33,6 +33,16 @@ class SpeakerClusteringAndAnchorTest {
     }
 
     @Test
+    fun projectedCaptionMovesDownWhenTheWearerLooksUp() {
+        val engine = dev.holovoice.xr.spatial.SpatialAnchorEngine()
+        val speaker = dev.holovoice.xr.model.SpeakerProfile(id = "guest", name = "Guest")
+        val level = engine.projectSpeaker(speaker, viewerYawDeg = 0f)
+        val lookingUp = engine.projectSpeaker(speaker, viewerYawDeg = 0f, viewerPitchDeg = 8f)
+        assertTrue(lookingUp.normalizedY > level.normalizedY)
+        assertEquals(level.normalizedX, lookingUp.normalizedX, 0.001f)
+    }
+
+    @Test
     fun speakerPaletteWrapsDeterministicallyWithoutHardcodedPersonas() {
         val engine = SpeakerClusteringEngine()
         assertEquals("#38BDF8", engine.colorForSpeaker("me", 0))

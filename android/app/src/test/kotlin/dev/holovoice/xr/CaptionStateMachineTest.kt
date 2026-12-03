@@ -6,11 +6,14 @@ import dev.holovoice.xr.model.ComputeTier
 import dev.holovoice.xr.model.ConnectionStatus
 import dev.holovoice.xr.model.DisplayMode
 import dev.holovoice.xr.model.ExportFormat
+import dev.holovoice.xr.model.OnDeviceModelStatus
 import dev.holovoice.xr.model.NormalizedFaceBox
 import dev.holovoice.xr.model.ProviderKind
 import dev.holovoice.xr.model.SpatialAnchor3D
 import dev.holovoice.xr.model.TranslationBackend
 import dev.holovoice.xr.model.VoiceprintStage
+import dev.holovoice.xr.ui.micLevelFraction
+import dev.holovoice.xr.state.HoloVoiceController
 import dev.holovoice.xr.state.CaptionStateMachine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -22,6 +25,98 @@ import org.junit.Test
 class CaptionStateMachineTest {
 
     private val machine = CaptionStateMachine()
+
+    @Test
+    fun explicitStopKeepsTheVisibleLineMarkedUnconfirmedWithoutPublishingLiveHypotheses() {
+        val tail = CaptionSegment("t-p", "t", "a", "Speaker A", false, "last words", startMs = 200, endMs = 800)
+        val prior = tail.copy(id = "p", utteranceId = "p", text = "first sentence", isFinal = true, startMs = 0)
+        val live = machine.ingestCaption(machine.ingestCaption(machine.initialState(), prior), tail)
+        val stopped = machine.retainStoppedPartials(live)
+        assertTrue(stopped.activePartialBySpeaker.isEmpty())
+        assertEquals(stopped, machine.retainStoppedPartials(stopped))
+        val retained = stopped.segments.last()
+        assertFalse(retained.isFinal)
+        assertTrue(retained.retainedAtStop)
+        assertFalse(tail.text == retained.text)
+        for (format in ExportFormat.values()) {
+            assertFalse(machine.generateExportPreview(live, format).exportPreviewContent!!.contains("last words"))
+            val text = machine.generateExportPreview(stopped, format).exportPreviewContent!!
+            assertTrue(text.contains("first sentence"))
+            assertTrue(text.contains(retained.text))
+        }
+    }
+
+    @Test
+    fun lateFinalReplacesStoppedDraftAcrossSpeakerReclassificationAndRejectsObsoletePartial() {
+        val tail = CaptionSegment("t-p", "t", "provisional", "A", false, "last words", translation = "原译")
+        val live = machine.ingestCaption(machine.initialState(), tail)
+        val final = tail.copy(id = "t", speakerId = "confirmed", speakerName = "B", text = "last words confirmed",
+            translation = null, isFinal = true)
+        for (before in listOf(live, machine.retainStoppedPartials(live))) {
+            val done = machine.ingestCaption(before, final)
+            assertEquals(1, done.segments.size)
+            assertEquals("confirmed", done.segments.single().speakerId)
+            assertEquals("last words confirmed", done.segments.single().text)
+            assertEquals("原译", done.segments.single().translation)
+            assertFalse(done.segments.single().retainedAtStop)
+            assertTrue(done.activePartialBySpeaker.isEmpty())
+            assertEquals(done, machine.ingestCaption(done, tail))
+            assertEquals(1, machine.ingestCaption(done, final).segments.size)
+        }
+    }
+
+    @Test
+    fun startingCaptionsWithDeniedPermissionRequestsItAndLeavesTheMicrophoneClosed() {
+        val controller = HoloVoiceController()
+        controller.onPermissionsUpdated(micGranted = false, cameraGranted = false)
+        var requests = 0
+        controller.startCaptions {
+            requests++
+            true
+        }
+        controller.onMicrophonePermissionResult(false)
+        assertEquals(1, requests)
+        assertEquals(ConnectionStatus.PERMISSION_REQUIRED, controller.state.value.connectionStatus)
+        assertFalse(controller.state.value.sessionRequested)
+        assertFalse(controller.state.value.micStreaming)
+    }
+
+    @Test
+    fun silentAndFailedEnrollmentClearTheLiveLevelWithoutEndingPhoneCaptions() {
+        val phone = machine.initialState().copy(
+            activeComputeTier = ComputeTier.PHONE_COMPANION,
+            sessionRequested = true,
+            phoneCompanionConnected = true,
+            phoneAudioReceived = true,
+        )
+        val recording = machine.startVoiceprintRecording(phone)
+        val silent = machine.updateVoiceprintProgress(recording, 0L, 0f, false)
+        assertEquals(listOf(0f), silent.voiceprintModal.waveformSamples)
+        val failed = machine.failVoiceprintEnrollment(silent, "Headset microphone unavailable")
+        assertEquals(VoiceprintStage.IDLE, failed.voiceprintModal.stage)
+        assertTrue(failed.voiceprintModal.waveformSamples.isEmpty())
+        assertTrue(failed.sessionRequested && failed.phoneCompanionConnected && failed.phoneAudioReceived)
+        assertFalse(failed.micStreaming)
+    }
+
+    @Test
+    fun microphoneMeterShowsSilenceAndTracksMeasuredRms() {
+        assertEquals(0f, micLevelFraction(0f), 0f)
+        assertEquals(0f, micLevelFraction(Float.NaN), 0f)
+        assertTrue(micLevelFraction(0.1f) > micLevelFraction(0.01f))
+        assertEquals(1f, micLevelFraction(1f), 0f)
+    }
+
+    @Test
+    fun modelFilesAndPermissionDoNotMarkTheMicrophoneOrNativeEngineReady() {
+        val filesFound = machine.updateModelStatus(machine.initialState(), OnDeviceModelStatus(ready = true))
+        val granted = machine.updatePermissions(filesFound, micGranted = true, cameraGranted = false)
+        val settings = machine.applyProviderModal(machine.openProviderModal(granted))
+        assertFalse(settings.sessionRequested)
+        assertFalse(settings.micStreaming)
+        assertFalse(settings.providerReadiness.onDevice)
+        assertEquals(ConnectionStatus.IDLE, settings.connectionStatus)
+    }
 
     @Test
     fun initialStateContainsOnlySelfWithZeroDemoSpeakers() {
@@ -164,7 +259,7 @@ class CaptionStateMachineTest {
         // Export preview generation
         state = machine.generateExportPreview(state, ExportFormat.SRT)
         assertEquals(ExportFormat.SRT, state.exportPreviewFormat)
-        assertTrue(state.exportPreviewContent!!.contains("[张三] Check the 16KB ELF alignment."))
+        assertTrue(state.exportPreviewContent!!.contains("张三: Check the 16KB ELF alignment."))
     }
 
     @Test

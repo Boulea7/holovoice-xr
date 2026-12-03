@@ -15,6 +15,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -185,6 +186,9 @@ class ClausePrefixTranslator(
         if (!config.bilingualEnabled || config.translationBackend == TranslationBackend.OFF) {
             return@withContext false to RuntimeStrings.translatorDisabled()
         }
+        if ((config.translationBackend == TranslationBackend.CUSTOM || config.translationEndpoint.isNotBlank()) &&
+            !validEndpoint(config.translationEndpoint)
+        ) return@withContext false to RuntimeStrings.invalidTranslationEndpoint()
         val req = buildRequest("hello", "en", "zh", config)
         if (req == null) {
             return@withContext false to RuntimeStrings.translatorApiKeyRequired(config.translationBackend)
@@ -196,7 +200,15 @@ class ClausePrefixTranslator(
                 val ok = runCatching {
                     val builder = Request.Builder().url(probeUrl).get()
                     if (req.apiKey.isNotEmpty()) builder.header("Authorization", "Bearer ${req.apiKey}")
-                    httpClient.newCall(builder.build()).execute().use { it.code in 200..499 }
+                    httpClient.newCall(builder.build()).execute().use { response ->
+                        if (!response.isSuccessful) return@use false
+                        val available = json.parseToJsonElement(response.body?.string().orEmpty()).jsonObject["data"] as? JsonArray
+                        available?.any { row ->
+                            val model = (row as? JsonObject)?.get("id") as? JsonPrimitive
+                            val id = model?.contentOrNull
+                            id == req.model || (':' !in req.model.substringAfterLast('/') && id == "${req.model}:latest")
+                        } == true
+                    }
                 }.getOrDefault(false)
                 if (ok) {
                     true to RuntimeStrings.translatorLocalOnline(req.model, base)
@@ -205,7 +217,8 @@ class ClausePrefixTranslator(
                 }
             }
             TranslationBackend.OPENAI, TranslationBackend.DOUBAO, TranslationBackend.DEEPL -> {
-                true to RuntimeStrings.translatorCloudConfigured(req.backend, req.model)
+                // Configuration alone does not prove that the service can translate a caption.
+                false to RuntimeStrings.translatorCloudConfigured(req.backend, req.model)
             }
             TranslationBackend.AUTO, TranslationBackend.OFF -> false to RuntimeStrings.translatorDisabled()
         }
@@ -241,7 +254,7 @@ class ClausePrefixTranslator(
         targetLang: String,
         config: ProviderConfig,
     ): TranslationRequest? {
-        val apiKey = config.translationApiKey.trim().ifEmpty { config.cloudApiKey.trim() }
+        val apiKey = config.translationApiKey.trim()
         val customUrl = config.translationEndpoint.trim()
         val model = config.translationModel.trim()
 
@@ -262,20 +275,21 @@ class ClausePrefixTranslator(
 
         val endpoint = when (resolvedBackend) {
             TranslationBackend.LOCAL_LLM -> customUrl.ifEmpty { DEFAULT_LOCAL_LLM_URL }
-            TranslationBackend.OPENAI -> customUrl.takeIf { it.contains("openai", ignoreCase = true) }
-                ?: DEFAULT_OPENAI_CHAT_URL
-            TranslationBackend.DOUBAO -> customUrl.takeIf { it.contains("volces", ignoreCase = true) }
-                ?: DEFAULT_DOUBAO_ARK_URL
-            TranslationBackend.DEEPL -> customUrl.takeIf { it.contains("deepl", ignoreCase = true) }
-                ?: if (apiKey.endsWith(":fx")) DEFAULT_DEEPL_FREE_URL else DEFAULT_DEEPL_PRO_URL
-            TranslationBackend.CUSTOM -> customUrl.ifEmpty { DEFAULT_LOCAL_LLM_URL }
+            TranslationBackend.OPENAI -> customUrl.ifEmpty { DEFAULT_OPENAI_CHAT_URL }
+            TranslationBackend.DOUBAO -> customUrl.ifEmpty { DEFAULT_DOUBAO_ARK_URL }
+            TranslationBackend.DEEPL -> customUrl.ifEmpty {
+                if (apiKey.endsWith(":fx")) DEFAULT_DEEPL_FREE_URL else DEFAULT_DEEPL_PRO_URL
+            }
+            TranslationBackend.CUSTOM -> customUrl.takeIf(::validEndpoint) ?: return null
             TranslationBackend.AUTO, TranslationBackend.OFF -> return null
         }
 
+        if (!validEndpoint(endpoint)) return null
+
         val effectiveModel = when (resolvedBackend) {
             TranslationBackend.LOCAL_LLM -> model.ifEmpty { DEFAULT_LOCAL_MODEL }
-            TranslationBackend.OPENAI -> model.takeIf { it.isNotEmpty() && !it.startsWith("HY-MT") } ?: "gpt-4o-mini"
-            TranslationBackend.DOUBAO -> model.ifEmpty { "doubao-1-5-lite-32k-250115" }
+            TranslationBackend.OPENAI -> model.takeIf { it.isNotEmpty() && !it.startsWith("HY-MT") } ?: DEFAULT_OPENAI_MODEL
+            TranslationBackend.DOUBAO -> model.ifEmpty { DEFAULT_DOUBAO_MODEL }
             TranslationBackend.DEEPL -> "deepl"
             TranslationBackend.CUSTOM -> model.ifEmpty { DEFAULT_LOCAL_MODEL }
             TranslationBackend.AUTO, TranslationBackend.OFF -> return null
@@ -386,10 +400,15 @@ class ClausePrefixTranslator(
     companion object {
         const val DEFAULT_LOCAL_LLM_URL = "http://127.0.0.1:8080/v1/chat/completions"
         const val DEFAULT_LOCAL_MODEL = "HY-MT1.5-1.8B"
+        const val DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
+        const val DEFAULT_DOUBAO_MODEL = "doubao-1-5-lite-32k-250115"
         const val DEFAULT_OPENAI_CHAT_URL = "https://api.openai.com/v1/chat/completions"
         const val DEFAULT_DOUBAO_ARK_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions"
         const val DEFAULT_DEEPL_FREE_URL = "https://api-free.deepl.com/v2/translate"
         const val DEFAULT_DEEPL_PRO_URL = "https://api.deepl.com/v2/translate"
+
+        internal fun validEndpoint(value: String): Boolean =
+            value.trim().toHttpUrlOrNull()?.let { it.username.isEmpty() && it.password.isEmpty() } == true
 
         private const val MIN_TAIL_TRANSLATE_CHARS = 12
         private const val PARTIAL_THROTTLE_MS = 650L

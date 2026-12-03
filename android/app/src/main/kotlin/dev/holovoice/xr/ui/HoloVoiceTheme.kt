@@ -1,20 +1,34 @@
 package dev.holovoice.xr.ui
 
+import android.app.UiModeManager
+import android.os.Build
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.colorspace.ColorSpaces
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pico.spatial.ui.design.Icon
@@ -28,15 +42,7 @@ import com.pico.spatial.ui.platform.LocalHandControllerHaptic
 import dev.holovoice.xr.R
 import dev.holovoice.xr.model.ComputeTier
 
-/**
- * Calibrated visionOS -> PICO OS 6 Cloud Crystal spatial design tokens:
- * - Single-layer translucent glass surfaces (never opaque #FFFFFF or #000000 slabs)
- * - Minimum >= 60dp interactive hit targets, >= 16dp spacing, >= 24dp destructive separation
- * - Concentric corner radii (outer 28dp -> card 22dp -> pill 16dp)
- * - Calm Medium+ spatial typography (>= 17sp body, >= 14sp metadata)
- */
 object HoloVoiceTokens {
-    // Ergonomic spatial geometry
     val HitMin = 60.dp
     val GapMin = 16.dp
     val DestructiveGap = 24.dp
@@ -48,39 +54,36 @@ object HoloVoiceTokens {
     val ChipCorner = 16.dp
     val PillCorner = 999.dp
 
-    // Cloud Crystal calibrated dark-sapphire translucent glass layers (high contrast on bright passthrough, zero solid slabs)
-    val GlassSurface = Color(0x8A10192B)
-    val GlassSurfaceElevated = Color(0xBD142138)
-    val GlassModalSurface = Color(0xEB0F192D)
-    val GlassSurfaceSubtle = Color(0x5C152238)
-    val SlateGlassChip = Color(0xBF1E293B)
-    val ChipTextLight = Color(0xFFE2E8F0)
-    val InputFieldContainer = Color(0xEB1A2740)
-    val InputPlaceholder = Color(0xFF94A3B8)
-    val PrimaryCtaContainer = Color(0xEB0284C7)
-    val PrimaryCtaContent = Color(0xFFF8FAFC)
-    val GlassGalgameArc = Color(0xD60C1424)
-    val GlassBorder = Color(0x4D94B8E8)
-    val GlassBorderActive = Color(0xAA7DD3FC)
+    // Surfaces retain enough white to keep captions readable against a changing room.
+    val Window = Color(0xCDE9EFF1)
+    val GlassSurface = Color(0xD9F5F8F9)
+    val GlassSurfaceElevated = Color(0xF2F9FBFC)
+    val GlassModalSurface = Color(0xF4F8FAFA)
+    val GlassSurfaceSubtle = Color(0xF2F6F7F8)
+    val SlateGlassChip = Color(0xA9DCE4E8)
+    val ChipTextLight = Color(0xFF343B42)
+    val InputFieldContainer = Color(0xFFF2F4F5)
+    val InputPlaceholder = Color(0xFF59646D)
+    val PrimaryCtaContainer = Color(0xFF24323B)
+    val PrimaryCtaContent = Color.White
+    val GlassGalgameArc = Color(0xEBEFF1F3)
+    val Separator = Color(0xB9DFE5E8)
 
-    // Semantic accents (calibrated for >10:1 legibility on PICO Cloud Crystal glass)
-    val SelfSky = Color(0xFF7DD3FC)
-    val SelfSkyContainer = Color(0xD412263F)
-    val LiveEmerald = Color(0xFF4ADE80)
-    val LiveEmeraldContainer = Color(0xD40F2B24)
-    val SpeakerViolet = Color(0xFFC4B5FD)
-    val SpeakerVioletContainer = Color(0xD4221B3D)
-    val AttentionAmber = Color(0xFFFBBF24)
-    val AttentionAmberContainer = Color(0xD4332510)
-    val DangerRose = Color(0xFFFDA4AF)
-    val DangerRoseContainer = Color(0xD4381722)
+    val SelfSky = Color(0xFF30566B)
+    val SelfSkyContainer = Color(0xFFE6ECEF)
+    val LiveEmerald = Color(0xFF226450)
+    val LiveEmeraldContainer = Color(0xFFE5F0EB)
+    val SpeakerViolet = Color(0xFF4B5367)
+    val SpeakerVioletContainer = Color(0xFFEAECF0)
+    val AttentionAmber = Color(0xFF76521B)
+    val AttentionAmberContainer = Color(0xFFF4EEE2)
+    val DangerRose = Color(0xFF903C3B)
+    val DangerRoseContainer = Color(0xFFF7EBE9)
 
-    // High-contrast readable text on glass
-    val TextPrimary = Color(0xFFF4F8FF)
-    val TextSecondary = Color(0xFFD0DCF0)
-    val TextMetadata = Color(0xFFA8BCD8)
+    val TextPrimary = Color(0xFF20272C)
+    val TextSecondary = Color(0xFF475159)
+    val TextMetadata = Color(0xFF53606A)
 
-    // Typography: strictly >= 17sp body Medium+ and >= 14sp metadata Medium+
     val TitleSpatial = TextStyle(
         fontSize = 22.sp,
         lineHeight = 28.sp,
@@ -127,13 +130,21 @@ object HoloVoiceTokens {
 
     fun parseSpeakerColor(hex: String, fallback: Color = SpeakerViolet): Color {
         val cleaned = hex.trim().removePrefix("#")
-        return runCatching {
+        val color = runCatching {
             when (cleaned.length) {
                 6 -> Color(("FF$cleaned").toLong(16))
                 8 -> Color(cleaned.toLong(16))
                 else -> fallback
             }
-        }.getOrDefault(fallback)
+        }.getOrDefault(fallback).copy(alpha = 1f)
+        // Preserve the speaker's hue while keeping their name legible on the light caption surface.
+        val luminance = color.luminance()
+        val maxLuminance = 0.16f
+        if (luminance <= maxLuminance) return color
+        val linear = color.convert(ColorSpaces.LinearSrgb)
+        val scale = maxLuminance / luminance
+        return linear.copy(red = linear.red * scale, green = linear.green * scale, blue = linear.blue * scale)
+            .convert(ColorSpaces.Srgb)
     }
 
     fun tierAccentColor(tier: ComputeTier): Color = when (tier) {
@@ -157,6 +168,41 @@ object HoloVoiceTokens {
         ComputeTier.PHONE_COMPANION -> R.string.tier_phone_companion
         ComputeTier.CLOUD_REALTIME -> R.string.tier_cloud_realtime
     }
+}
+
+@Composable
+internal fun highContrastControls(): Boolean {
+    if (Build.VERSION.SDK_INT < 34) return false
+    val context = LocalContext.current
+    val manager = remember(context) { context.getSystemService(UiModeManager::class.java) } ?: return false
+    val contrast = remember(manager) { mutableStateOf(manager.contrast) }
+    DisposableEffect(manager) {
+        val listener = UiModeManager.ContrastChangeListener { contrast.value = it }
+        manager.addContrastChangeListener(context.mainExecutor, listener)
+        onDispose { manager.removeContrastChangeListener(listener) }
+    }
+    return contrast.value >= 0.5f
+}
+
+// The window compositor supplies the backdrop. The fill and rim share a fixed upper-left light.
+private val surfaceLight = Brush.linearGradient(
+    0f to Color.White.copy(alpha = 0.46f),
+    0.42f to Color.White.copy(alpha = 0.13f),
+    0.78f to Color.Transparent,
+    1f to Color(0x0F9EBCC6),
+)
+private val surfaceRim = Brush.linearGradient(
+    0f to Color.White.copy(alpha = 0.92f),
+    0.29f to Color.White.copy(alpha = 0.36f),
+    0.65f to Color.Transparent,
+    1f to Color.White.copy(alpha = 0.30f),
+)
+
+internal fun Modifier.spatialGlass(shape: Shape, base: Color, lift: Dp = 0.dp): Modifier {
+    val surface = if (lift > 0.dp) shadow(
+        lift, shape, clip = false, ambientColor = Color(0x27445F6B), spotColor = Color(0x35415D69),
+    ) else this
+    return surface.clip(shape).background(base).background(surfaceLight).border(1.dp, surfaceRim, shape)
 }
 
 /**
@@ -196,11 +242,6 @@ fun SpatialGlyph(
     )
 }
 
-/**
- * Calibrated high-contrast spatial TextField for dark-sapphire translucent glass modals & drawers:
- * Guarantees bright `#F4F8FF` input text, `#94A3B8` placeholder, crisp `#1A2740` container fill,
- * subtle cyan/white border, and >= 60dp ergonomic hit height regardless of PICO host light/dark defaults.
- */
 @Composable
 fun HoloVoiceTextField(
     value: String,
@@ -208,6 +249,7 @@ fun HoloVoiceTextField(
     modifier: Modifier = Modifier,
     placeholderText: String? = null,
     singleLine: Boolean = true,
+    secret: Boolean = false,
 ) {
     val fieldShape = RoundedCornerShape(HoloVoiceTokens.ChipCorner)
     TextField(
@@ -215,7 +257,7 @@ fun HoloVoiceTextField(
         onValueChange = onValueChange,
         modifier = modifier
             .heightIn(min = HoloVoiceTokens.HitMin)
-            .border(1.dp, HoloVoiceTokens.GlassBorderActive.copy(alpha = 0.50f), fieldShape),
+            .spatialGlass(fieldShape, HoloVoiceTokens.InputFieldContainer),
         placeholder = placeholderText?.let { label ->
             {
                 Text(
@@ -228,10 +270,11 @@ fun HoloVoiceTextField(
         },
         textStyle = HoloVoiceTokens.TranslationBody.copy(color = HoloVoiceTokens.TextPrimary),
         singleLine = singleLine,
+        visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
         cornerRadius = HoloVoiceTokens.ChipCorner,
         colors = TextFieldDefaults.textFieldColors(
             textColor = HoloVoiceTokens.TextPrimary,
-            backgroundColor = HoloVoiceTokens.InputFieldContainer,
+            backgroundColor = Color.Transparent,
             focusedColor = HoloVoiceTokens.SelfSky,
             placeholderColor = HoloVoiceTokens.InputPlaceholder,
             errorColor = HoloVoiceTokens.DangerRose,

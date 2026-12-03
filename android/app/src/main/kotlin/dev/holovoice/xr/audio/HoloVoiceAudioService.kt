@@ -10,12 +10,16 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Bundle
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.os.ResultReceiver
+import androidx.core.content.IntentCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import dev.holovoice.xr.R
-import dev.holovoice.xr.model.ComputeTier
 import dev.holovoice.xr.model.RuntimeStrings
 
 /**
@@ -42,16 +46,18 @@ class HoloVoiceAudioService : Service() {
             return START_NOT_STICKY
         }
 
+        val receiver = intent?.let { IntentCompat.getParcelableExtra(it, EXTRA_RESULT, ResultReceiver::class.java) }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             isRunning = false
-            stopSelf()
+            receiver?.send(0, null)
+            stopSelf(startId)
             return START_NOT_STICKY
         }
 
         val label = intent?.getStringExtra(EXTRA_TIER_LABEL).orEmpty()
             .ifBlank { getString(R.string.tier_on_device) }
-        val notification = buildNotification(label)
         val started = runCatching {
+            val notification = buildNotification(label)
             val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
             } else {
@@ -62,11 +68,9 @@ class HoloVoiceAudioService : Service() {
         }.getOrDefault(false)
 
         isRunning = started
-        if (!started) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
-        return START_STICKY
+        receiver?.send(if (started) 1 else 0, null)
+        if (!started) stopSelf(startId)
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
@@ -105,22 +109,28 @@ class HoloVoiceAudioService : Service() {
         private const val ACTION_STOP = "dev.holovoice.xr.audio.ACTION_STOP"
         private const val EXTRA_TIER_LABEL = "tier_label"
 
+        private const val EXTRA_RESULT = "capture_start_result"
+
         @Volatile
         var isRunning: Boolean = false
             private set
 
-        fun start(context: Context, tierLabel: String = RuntimeStrings.tierLabel(ComputeTier.ON_DEVICE_OFFLINE, context)): Boolean {
+        fun start(context: Context, tierLabel: String, onStarted: (Boolean) -> Unit) {
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                return false
+                onStarted(false)
+                return
+            }
+            val result = object : ResultReceiver(Handler(Looper.getMainLooper())) {
+                override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
+                    onStarted(resultCode == 1)
+                }
             }
             val intent = Intent(context, HoloVoiceAudioService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_TIER_LABEL, tierLabel)
+                putExtra(EXTRA_RESULT, result)
             }
-            return runCatching {
-                ContextCompat.startForegroundService(context, intent)
-                true
-            }.getOrDefault(false)
+            runCatching { ContextCompat.startForegroundService(context, intent) }.onFailure { onStarted(false) }
         }
 
         fun stop(context: Context) {

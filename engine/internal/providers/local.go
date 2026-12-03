@@ -26,8 +26,9 @@ import (
 )
 
 const (
-	DefaultLocalASRURL        = "ws://127.0.0.1:9489/ws/asr"
-	DefaultLocalASRHTTPHealth = "http://127.0.0.1:9489/health"
+	DefaultLocalASRURL        = "ws://127.0.0.1:9490/ws/asr"
+	defaultLocalASRHTTPBase   = "http://127.0.0.1:9489"
+	DefaultLocalASRHTTPHealth = defaultLocalASRHTTPBase + "/health"
 	DefaultLocalSetupGuide    = "Download models into ~/.cache/holovoice-models/ (SenseVoice/Zipformer + Silero/TEN VAD + 3dspeaker CAM++) and run: python3 engine/local_asr/worker.py --backend auto --model-dir ~/.cache/holovoice-models --http-port 9489 --ws-port 9490 (or set LOCAL_ASR_URL)"
 )
 
@@ -60,10 +61,13 @@ func LocalASRConfigFromEnv(overrideURL string) LocalASRConfig {
 	if ep == "" {
 		ep = strings.TrimSpace(os.Getenv("LOCAL_ASR_URL"))
 	}
+	httpBase := strings.TrimSpace(os.Getenv("LOCAL_ASR_HTTP_URL"))
 	if ep == "" {
 		ep = DefaultLocalASRURL
+		if httpBase == "" {
+			httpBase = defaultLocalASRHTTPBase
+		}
 	}
-	httpBase := strings.TrimSpace(os.Getenv("LOCAL_ASR_HTTP_URL"))
 	return LocalASRConfig{
 		EndpointURL:      ep,
 		HTTPBaseURL:      httpBase,
@@ -114,6 +118,9 @@ type LocalProvider struct {
 func NewLocalProvider(cfg LocalASRConfig) *LocalProvider {
 	if cfg.EndpointURL == "" {
 		cfg.EndpointURL = DefaultLocalASRURL
+		if cfg.HTTPBaseURL == "" {
+			cfg.HTTPBaseURL = defaultLocalASRHTTPBase
+		}
 	}
 	if cfg.SampleRateHz <= 0 {
 		cfg.SampleRateHz = 16000
@@ -566,9 +573,10 @@ func (p *LocalProvider) ProbeHealth(ctx context.Context) LocalWorkerStatus {
 	lastErr := p.lastErr
 	p.mu.Unlock()
 
+	httpAudio := strings.HasPrefix(ep, "http://") || strings.HasPrefix(ep, "https://")
 	status := LocalWorkerStatus{
 		URL:          ep,
-		Connected:    p.connected.Load(),
+		Connected:    !httpAudio && p.connected.Load(),
 		EmbeddingDim: diarize.CAMPlusPlusEmbeddingDim,
 		SetupGuide:   DefaultLocalSetupGuide,
 		Error:        lastErr,
@@ -607,15 +615,20 @@ func (p *LocalProvider) ProbeHealth(ctx context.Context) LocalWorkerStatus {
 		VADModel              string `json:"vad_model"`
 	}
 	if err := json.Unmarshal(raw, &h); err == nil && h.OK {
-		status.Connected = true
+		// The Python worker serves HTTP metadata and streaming audio on separate ports.
+		status.Connected = httpAudio || p.connected.Load()
 		status.Backend = h.Backend
 		status.NeuralSpeakerEmbedder = h.NeuralSpeakerEmbedder
 		if h.EmbeddingDim > 0 {
 			status.EmbeddingDim = h.EmbeddingDim
 		}
 		status.VADModel = h.VADModel
-		status.Error = ""
-		if status.NeuralSpeakerEmbedder {
+		if status.Connected {
+			status.Error = ""
+		} else if status.Error == "" {
+			status.Error = "local audio stream is not connected"
+		}
+		if status.Connected && status.NeuralSpeakerEmbedder {
 			status.SetupGuide = ""
 		}
 	}
