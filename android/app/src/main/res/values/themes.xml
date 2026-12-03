@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Borderless translucent theme so PICO OS 6 SpatialLaunchActivity renders pure Cloud Crystal glass with zero Android ActionBar -->
+    <style name="Theme.HoloVoiceSpatial" parent="android:Theme.Translucent.NoTitleBar.Fullscreen" />
+</resources>

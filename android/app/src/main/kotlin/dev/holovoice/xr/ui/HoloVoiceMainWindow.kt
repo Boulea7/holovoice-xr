@@ -302,7 +302,12 @@ private fun SinglePageHeader(
     val tierContainer = HoloVoiceTokens.tierContainerColor(state.activeComputeTier)
 
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(HoloVoiceTokens.InnerCorner))
+            .background(HoloVoiceTokens.GlassSurface)
+            .border(1.dp, HoloVoiceTokens.GlassBorder, RoundedCornerShape(HoloVoiceTokens.InnerCorner))
+            .padding(horizontal = 20.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin),
     ) {
@@ -377,6 +382,10 @@ private fun SinglePageHeader(
             onClick = onOpenPhoneCompanion,
             modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
             size = ButtonDefaults.Regular,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = HoloVoiceTokens.GlassSurfaceElevated,
+                contentColor = HoloVoiceTokens.TextPrimary,
+            ),
             leadingIcon = {
                 SpatialGlyph(iconRes = R.drawable.ic_hv_mic, glyphSize = HoloVoiceTokens.GlyphSmall)
             },
@@ -393,6 +402,10 @@ private fun SinglePageHeader(
             onClick = onOpenPopoutTranscript,
             modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
             size = ButtonDefaults.Regular,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = HoloVoiceTokens.GlassSurfaceElevated,
+                contentColor = HoloVoiceTokens.TextPrimary,
+            ),
             leadingIcon = {
                 SpatialGlyph(iconRes = R.drawable.ic_hv_popout)
             },
@@ -409,6 +422,10 @@ private fun SinglePageHeader(
             onClick = onOpenFullStage,
             modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
             size = ButtonDefaults.Regular,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = HoloVoiceTokens.GlassSurfaceElevated,
+                contentColor = HoloVoiceTokens.TextPrimary,
+            ),
             leadingIcon = {
                 SpatialGlyph(iconRes = R.drawable.ic_hv_spatial)
             },
@@ -445,8 +462,8 @@ private fun HoloVoiceBottomPillOrnament(
                     modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
                     size = ButtonDefaults.Regular,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (state.micStreaming) HoloVoiceTokens.SelfSkyContainer else PicoTheme.colorScheme.fillTertiary,
-                        contentColor = if (state.micStreaming) HoloVoiceTokens.SelfSky else HoloVoiceTokens.TextSecondary,
+                        containerColor = if (state.micStreaming) HoloVoiceTokens.SelfSkyContainer else HoloVoiceTokens.GlassSurfaceElevated,
+                        contentColor = if (state.micStreaming) HoloVoiceTokens.SelfSky else HoloVoiceTokens.TextPrimary,
                     ),
                     leadingIcon = {
                         SpatialGlyph(iconRes = if (state.micStreaming) R.drawable.ic_hv_mic else R.drawable.ic_hv_mic_off)
@@ -463,6 +480,10 @@ private fun HoloVoiceBottomPillOrnament(
                     onClick = onToggleBilingual,
                     modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
                     size = ButtonDefaults.Regular,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (state.providerConfig.bilingualEnabled) HoloVoiceTokens.LiveEmeraldContainer else HoloVoiceTokens.GlassSurfaceElevated,
+                        contentColor = if (state.providerConfig.bilingualEnabled) HoloVoiceTokens.LiveEmerald else HoloVoiceTokens.TextPrimary,
+                    ),
                     leadingIcon = {
                         SpatialGlyph(iconRes = R.drawable.ic_hv_translate)
                     },
@@ -487,6 +508,10 @@ private fun HoloVoiceBottomPillOrnament(
                     onClick = onOpenVoiceprint,
                     modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
                     size = ButtonDefaults.Regular,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = HoloVoiceTokens.GlassSurfaceElevated,
+                        contentColor = HoloVoiceTokens.TextPrimary,
+                    ),
                     leadingIcon = {
                         SpatialGlyph(iconRes = R.drawable.ic_hv_voiceprint)
                     },
@@ -506,6 +531,10 @@ private fun HoloVoiceBottomPillOrnament(
                     onClick = onOpenProviders,
                     modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
                     size = ButtonDefaults.Regular,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = HoloVoiceTokens.GlassSurfaceElevated,
+                        contentColor = HoloVoiceTokens.TextPrimary,
+                    ),
                     leadingIcon = {
                         SpatialGlyph(iconRes = R.drawable.ic_hv_settings)
                     },

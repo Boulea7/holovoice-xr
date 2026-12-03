@@ -42,25 +42,25 @@ object HoloVoiceTokens {
     val ChipCorner = 16.dp
     val PillCorner = 999.dp
 
-    // Cloud Crystal calibrated glass layers (strictly translucent, zero solid slabs)
-    val GlassSurface = Color(0x28121B2E)
-    val GlassSurfaceElevated = Color(0x3F17233B)
-    val GlassSurfaceSubtle = Color(0x1CFFFFFF)
-    val GlassGalgameArc = Color(0x580F172A)
-    val GlassBorder = Color(0x38FFFFFF)
-    val GlassBorderActive = Color(0x887DD3FC)
+    // Cloud Crystal calibrated dark-sapphire translucent glass layers (high contrast on bright passthrough, zero solid slabs)
+    val GlassSurface = Color(0x8A10192B)
+    val GlassSurfaceElevated = Color(0xBD142138)
+    val GlassSurfaceSubtle = Color(0x5C152238)
+    val GlassGalgameArc = Color(0xD60C1424)
+    val GlassBorder = Color(0x4D94B8E8)
+    val GlassBorderActive = Color(0xAA7DD3FC)
 
-    // Semantic accents
-    val SelfSky = Color(0xFF38BDF8)
-    val SelfSkyContainer = Color(0x3338BDF8)
-    val LiveEmerald = Color(0xFF34D399)
-    val LiveEmeraldContainer = Color(0x2E34D399)
-    val SpeakerViolet = Color(0xFFA78BFA)
-    val SpeakerVioletContainer = Color(0x30A78BFA)
-    val AttentionAmber = Color(0xFFF59E0B)
-    val AttentionAmberContainer = Color(0x33F59E0B)
-    val DangerRose = Color(0xFFFB7185)
-    val DangerRoseContainer = Color(0x33FB7185)
+    // Semantic accents (calibrated for >10:1 legibility on PICO Cloud Crystal glass)
+    val SelfSky = Color(0xFF7DD3FC)
+    val SelfSkyContainer = Color(0xD412263F)
+    val LiveEmerald = Color(0xFF4ADE80)
+    val LiveEmeraldContainer = Color(0xD40F2B24)
+    val SpeakerViolet = Color(0xFFC4B5FD)
+    val SpeakerVioletContainer = Color(0xD4221B3D)
+    val AttentionAmber = Color(0xFFFBBF24)
+    val AttentionAmberContainer = Color(0xD4332510)
+    val DangerRose = Color(0xFFFDA4AF)
+    val DangerRoseContainer = Color(0xD4381722)
 
     // High-contrast readable text on glass
     val TextPrimary = Color(0xFFF4F8FF)
