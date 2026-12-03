@@ -71,6 +71,11 @@ const companionPageHTML = `<!doctype html>
     #captions { display: grid; align-content: start; gap: 7px; max-height: 56vh; overflow-y: auto; }
     .captions-card { background: rgba(250,252,251,.95); }
     .captions-card h2 { margin-bottom: 12px; }
+    .remember { display: flex; align-items: center; gap: 8px; min-height: 44px; width: fit-content; font-weight: 400; }
+    .remember input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+    .exports { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+    .exports select { min-height: 44px; padding: 6px 10px; border: 0; border-radius: 10px; font: inherit; color: var(--ink); background: #e8eeed; }
+    select:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
     .seg { padding: 9px 0; }
     .seg + .seg { box-shadow: 0 -1px 0 rgba(53,80,73,.10); }
     .seg-head { color: var(--accent); font-size: 13px; font-weight: 600; }
@@ -119,6 +124,7 @@ const companionPageHTML = `<!doctype html>
             <button id="retryBtn" type="button" hidden>重新连接</button>
             <button id="changeBtn" type="button" hidden>更换配对</button>
           </div>
+          <label class="remember" id="rememberRow" hidden><input id="remember" type="checkbox" /><span id="rememberLabel">在这台手机记住配对</span></label>
           <p class="hint" id="pairHint" role="status">在头显的手机麦克风页面查看配对码。</p>
         </section>
         <section class="card">
@@ -131,6 +137,11 @@ const companionPageHTML = `<!doctype html>
         <h2 id="mirrorLabel">实时字幕</h2>
         <p class="hint" id="emptyCaption">开始收音后，说话内容会在这里显示。</p>
         <div id="captions" role="log" aria-live="polite"></div>
+        <div class="exports" id="exportRow" hidden>
+          <select id="exportFormat" aria-label="字幕文件格式"><option value="srt">SRT</option><option value="vtt">WebVTT</option><option value="md">Markdown</option></select>
+          <button id="exportBtn" type="button">导出字幕</button>
+        </div>
+        <p class="hint" id="exportHint" role="status" hidden></p>
       </section>
     </div>
   </main>
@@ -145,6 +156,8 @@ const companionPageHTML = `<!doctype html>
         micHint: "连接后，允许使用手机麦克风即可开始。", micReady: "点按开始后，手机才会收音。",
         micLive: "正在使用手机麦克风。", mirror: "实时字幕", empty: "开始收音后，说话内容会在这里显示。",
         pairedOk: "配对成功，正在连接。", pairFail: "连接失败。", invalid: "请输入六位配对码。",
+        remember: "在这台手机记住配对", reconnecting: "正在尝试重新连接。已收到的字幕仍可阅读。", restored: "旧配对码已失效，已恢复上一次连接。",
+        systemStopped: "手机已中断收音。点按「开始收音」可重新开启。", format: "字幕文件格式", export: "导出字幕", saving: "正在导出", saved: "已生成字幕文件。", exportError: "导出失败。请重新连接后再试。", exportOffline: "连接恢复后可导出已完成的字幕。",
         denied: "麦克风未获授权。请在浏览器的网站设置中允许使用麦克风后重试。",
         insecure: "此 HTTP 页面可配对和阅读字幕。手机收音需要通过配对电脑的可信 HTTPS 地址打开本页。",
         unsupported: "当前浏览器不支持收音。可继续配对和阅读字幕，或在支持麦克风的浏览器中打开同一地址。", micErr: "麦克风暂不可用，请检查设备后重试。"
@@ -157,6 +170,8 @@ const companionPageHTML = `<!doctype html>
         micHint: "Connect to your headset to use this microphone.", micReady: "Your microphone starts when you tap the button.",
         micLive: "Using this phone’s microphone.", mirror: "Live captions", empty: "Speech will appear here after you start the microphone.",
         pairedOk: "Paired. Connecting to the headset.", pairFail: "Connection failed.", invalid: "Enter a six-digit pairing code.",
+        remember: "Remember pairing on this phone", reconnecting: "Reconnecting. Received captions are still available.", restored: "The old code expired. Your previous connection is restored.",
+        systemStopped: "The phone interrupted the microphone. Tap Start microphone to use it again.", format: "Caption file format", export: "Export captions", saving: "Exporting", saved: "Caption file created.", exportError: "Export failed. Reconnect and try again.", exportOffline: "Reconnect to export final captions.",
         denied: "Microphone access was denied. Allow microphone access in this site’s browser settings, then try again.",
         insecure: "You can pair and read captions over HTTP. To use this phone’s microphone, open the paired computer’s trusted HTTPS address.",
         unsupported: "This browser cannot capture audio. You can still pair and read captions, or open this address in a browser that supports microphones.", micErr: "Microphone unavailable. Check the device and try again."
@@ -164,7 +179,22 @@ const companionPageHTML = `<!doctype html>
     };
 
     let lang = (navigator.language || "zh").toLowerCase().startsWith("en") ? "en" : "zh";
-    let bearerToken = sessionStorage.getItem("hv_companion_token") || "";
+    function stored(area, key) { try { return window[area].getItem(key) || ""; } catch (_) { return ""; } }
+    function store(area, key, value) {
+      try { if (value) window[area].setItem(key, value); else window[area].removeItem(key); } catch (_) { /* Keep this tab usable with storage disabled. */ }
+    }
+    const tokenKey = "hv_companion_token";
+    const rememberKey = "hv_companion_trusted_token";
+    const nameKey = "hv_companion_name";
+    const rememberedNameKey = "hv_companion_trusted_name";
+    const savedToken = window.isSecureContext ? stored("localStorage", rememberKey) : "";
+    let bearerToken = stored("sessionStorage", tokenKey) || savedToken;
+    let reconnectTimer = 0;
+    let reconnectCount = 0;
+    let pageActive = true;
+    let restoring = false;
+    let exporting = false;
+    let exportMessage = "";
     let ws = null;
     let connection = bearerToken ? "connecting" : "unpaired";
     let editingPair = false;
@@ -194,6 +224,8 @@ const companionPageHTML = `<!doctype html>
       $("speakerName").placeholder = t.namePh;
       $("pairCode").placeholder = t.codePh;
       $("mirrorLabel").textContent = t.mirror;
+      $("rememberLabel").textContent = t.remember;
+      $("exportFormat").setAttribute("aria-label", t.format);
       renderConnection();
     }
 
@@ -213,9 +245,10 @@ const companionPageHTML = `<!doctype html>
       $("changeBtn").hidden = !connected;
       $("changeBtn").textContent = editingPair ? t.cancelChange : t.change;
       $("pairHint").textContent = pairingError ? t[pairingError] : editingPair ? t.pairHint :
-        connected ? t.connectedHint : connection === "disconnected" ? t.disconnectedHint : t.pairHint;
+        connected ? (restoring ? t.restored : t.connectedHint) : connection === "disconnected" ? (reconnectTimer ? t.reconnecting : t.disconnectedHint) : t.pairHint;
       $("pairBtn").disabled = connection === "pairing";
       updateMic();
+      updateExport();
     }
 
     function microphoneBlock() {
@@ -234,6 +267,43 @@ const companionPageHTML = `<!doctype html>
       $("micBtn").setAttribute("aria-pressed", String(recording));
       const hint = block || micError;
       $("micHint").textContent = hint ? t[hint] : recording ? t.micLive : connected ? t.micReady : t.micHint;
+    }
+
+    function updateExport() {
+      const t = STR[lang];
+      const hasFinal = Array.from(segments.values()).some((s) => s.is_final);
+      $("exportRow").hidden = !hasFinal;
+      const online = connection === "paired" && !editingPair;
+      $("exportBtn").disabled = exporting || !online;
+      $("exportBtn").textContent = exporting ? t.saving : t.export;
+      const message = hasFinal && !online ? "exportOffline" : exportMessage;
+      $("exportHint").hidden = !message;
+      $("exportHint").textContent = message ? t[message] : "";
+    }
+
+    async function exportCaptions() {
+      if (exporting || !bearerToken || connection !== "paired" || editingPair) return;
+      const token = bearerToken;
+      const format = $("exportFormat").value;
+      exporting = true;
+      exportMessage = "";
+      updateExport();
+      try {
+        const query = new URLSearchParams({format, finals_only: "true"});
+        const response = await fetch("/api/v1/transcript?" + query, {headers: {Authorization: "Bearer " + token}, cache: "no-store"});
+        if (!response.ok) throw new Error();
+        const blob = await response.blob();
+        if (token !== bearerToken) return;
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = "holovoice-" + new Date().toISOString().slice(0,10) + "." + format;
+        document.body.appendChild(link);
+        link.click(); link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+        exportMessage = "saved";
+      } catch (_) { if (token === bearerToken) exportMessage = "exportError"; }
+      finally { exporting = false; updateExport(); }
     }
 
     function renderCaptions() {
@@ -260,10 +330,25 @@ const companionPageHTML = `<!doctype html>
         }
         box.appendChild(div);
       }
+      updateExport();
     }
 
-    async function claimCode(code) {
+    function rememberPair() {
+      store("sessionStorage", tokenKey, bearerToken);
+      const name = $("speakerName").value.trim();
+      store("sessionStorage", nameKey, name);
+      if (window.isSecureContext) {
+        const trusted = $("remember").checked && bearerToken;
+        store("localStorage", rememberKey, trusted ? bearerToken : "");
+        store("localStorage", rememberedNameKey, trusted ? name : "");
+      }
+    }
+
+    async function claimCode(code, fromLink = false) {
       const attempt = ++pairAttempt;
+      let rejectedCode = false;
+      cancelReconnect();
+      restoring = false;
       pairingError = "";
       connection = "pairing";
       stopMic();
@@ -276,11 +361,13 @@ const companionPageHTML = `<!doctype html>
         });
         const data = await res.json();
         if (!res.ok || !data.bearer_token) {
+          rejectedCode = res.status === 401;
           throw new Error(data.error || ("HTTP " + res.status));
         }
         if (attempt !== pairAttempt) return;
         bearerToken = data.bearer_token;
-        sessionStorage.setItem("hv_companion_token", bearerToken);
+        rememberPair();
+        exportMessage = "";
         segments.clear();
         renderCaptions();
         editingPair = false;
@@ -288,14 +375,47 @@ const companionPageHTML = `<!doctype html>
         connectWS();
       } catch (_) {
         if (attempt !== pairAttempt) return;
+        if (fromLink && bearerToken && !ws) {
+          restoring = rejectedCode;
+          connectWS();
+          return;
+        }
         connection = ws && ws.readyState === WebSocket.OPEN && bearerToken ? "paired" : bearerToken ? "disconnected" : "unpaired";
         pairingError = "pairFail";
         renderConnection();
       }
     }
 
+    function cancelReconnect() { clearTimeout(reconnectTimer); reconnectTimer = 0; }
+    function scheduleReconnect() {
+      const delays = [1000, 2500, 5000, 12000, 30000];
+      if (!pageActive || document.hidden || navigator.onLine === false || editingPair || !bearerToken || reconnectCount >= delays.length) return;
+      cancelReconnect();
+      reconnectTimer = setTimeout(() => { reconnectTimer = 0; connectWS(); }, delays[reconnectCount++]);
+    }
+    function reconnectNow() {
+      if (!bearerToken || !pageActive || editingPair || connection === "pairing" || (ws && ws.readyState < WebSocket.CLOSING)) return;
+      reconnectCount = 0;
+      connectWS();
+    }
+    function leaveConnection() {
+      cancelReconnect();
+      const socket = ws;
+      ws = null;
+      if (socket) socket.close();
+      connection = bearerToken ? "disconnected" : "unpaired";
+      stopMic();
+      renderConnection();
+    }
+
     function connectWS() {
       if (!bearerToken) return;
+      if (!pageActive || navigator.onLine === false) {
+        connection = "disconnected";
+        renderConnection();
+        return;
+      }
+      cancelReconnect();
       connection = "connecting";
       micError = "";
       pairingError = "";
@@ -318,24 +438,28 @@ const companionPageHTML = `<!doctype html>
       socket.binaryType = "arraybuffer";
       socket.onopen = () => {
         if (ws !== socket) return;
+        reconnectCount = 0;
         connection = "paired";
         renderConnection();
       };
       socket.onclose = socket.onerror = () => {
         if (ws !== socket) return;
+        ws = null;
+        if (socket.readyState < WebSocket.CLOSING) socket.close();
         connection = "disconnected";
-        editingPair = false;
+        if (editingPair) { stopMic(); renderConnection(); return; }
         micError = "";
         stopMic();
+        scheduleReconnect();
         renderConnection();
       };
       socket.onmessage = (ev) => {
         if (ws !== socket) return;
         try {
           const msg = JSON.parse(ev.data);
-          if (msg.type === "snapshot" && Array.isArray(msg.segments)) {
+          if (msg.type === "snapshot") {
             segments.clear();
-            for (const s of msg.segments) segments.set(s.utterance_id || s.id, s);
+            for (const s of (Array.isArray(msg.segments) ? msg.segments : [])) segments.set(s.utterance_id || s.id, s);
             renderCaptions();
           } else if ((msg.type === "caption.partial" || msg.type === "caption.final") && msg.segment) {
             segments.set(msg.segment.utterance_id || msg.segment.id, msg.segment);
@@ -383,8 +507,18 @@ const companionPageHTML = `<!doctype html>
         });
         if (request !== micRequest) { stream.getTracks().forEach((track) => track.stop()); return; }
         mediaStream = stream;
-        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-        const src = audioCtx.createMediaStreamSource(mediaStream);
+        const interrupt = () => {
+          if (request !== micRequest) return;
+          micError = "systemStopped";
+          stopMic();
+        };
+        stream.getAudioTracks().forEach((track) => track.addEventListener("ended", interrupt, {once:true}));
+        const context = new (window.AudioContext || window.webkitAudioContext)();
+        audioCtx = context;
+        if (context.state !== "running") await context.resume();
+        if (request !== micRequest) return;
+        context.onstatechange = () => { if (recording && context.state !== "running") interrupt(); };
+        const src = context.createMediaStreamSource(stream);
         processor = audioCtx.createScriptProcessor(4096, 1, 1);
         processor.onaudioprocess = (e) => {
           if (!recording) return;
@@ -420,7 +554,15 @@ const companionPageHTML = `<!doctype html>
       }
       await claimCode(code);
     };
-    $("retryBtn").onclick = connectWS;
+    $("retryBtn").onclick = () => {
+      editingPair = false;
+      pairingError = "";
+      reconnectNow();
+    };
+    $("remember").checked = !!savedToken;
+    $("rememberRow").hidden = !window.isSecureContext;
+    $("remember").onchange = rememberPair;
+    $("exportBtn").onclick = exportCaptions;
     $("changeBtn").onclick = () => {
       editingPair = !editingPair;
       pairingError = "";
@@ -428,14 +570,18 @@ const companionPageHTML = `<!doctype html>
       renderConnection();
       if (editingPair) $("pairCode").focus();
     };
-    window.addEventListener("pagehide", stopMic);
+    window.addEventListener("pagehide", () => { pageActive = false; leaveConnection(); });
+    window.addEventListener("pageshow", (event) => { pageActive = true; if (event.persisted) reconnectNow(); });
+    window.addEventListener("offline", leaveConnection);
+    window.addEventListener("online", reconnectNow);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden && connection === "disconnected") reconnectNow(); });
     $("micBtn").onclick = toggleMic;
 
     applyI18n();
     const qs = new URLSearchParams(location.search);
     const urlCode = qs.get("code");
     const urlName = qs.get("speaker_name") || qs.get("name");
-    if (urlName) $("speakerName").value = urlName;
+    $("speakerName").value = urlName || stored("sessionStorage", nameKey) || (savedToken && stored("localStorage", rememberedNameKey)) || "";
     if (urlCode !== null) {
       const cleanUrl = new URL(location.href);
       cleanUrl.searchParams.delete("code");
@@ -443,7 +589,7 @@ const companionPageHTML = `<!doctype html>
       $("pairCode").value = urlCode;
     }
     if (urlCode && /^\d{6}$/.test(urlCode)) {
-      claimCode(urlCode);
+      claimCode(urlCode, true);
     } else if (bearerToken) {
       connectWS();
     } else if (urlCode !== null) {
