@@ -11,8 +11,8 @@ import java.util.Locale
 import java.util.UUID
 
 enum class ExportSaveState {
-    READY, CHOOSING, WRITING, CANCELLED, FAILED, SAVED;
-    val busy get() = this == CHOOSING || this == WRITING
+    READY, PREPARING, CHOOSING, WRITING, CANCELLED, FAILED, SAVED;
+    val busy get() = this == PREPARING || this == CHOOSING || this == WRITING
 }
 
 internal data class TranscriptDocument(val name: String, val format: ExportFormat, val text: String) {

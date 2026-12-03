@@ -215,6 +215,9 @@ object RuntimeStrings {
     fun savedExportBanner(formatLabel: String, fileName: String): String =
         if (isChinese()) "已保存 $formatLabel 纪要（$fileName）" else "Saved $formatLabel export ($fileName)"
 
+    fun unconfirmedAtStop(text: String): String =
+        if (isChinese()) "〔结束时未定稿〕$text" else "[Unconfirmed at stop] $text"
+
     fun enrollNeedsMicPermission(): String =
         if (isChinese()) "请先授予麦克风权限后再录入真实声纹。"
         else "Grant RECORD_AUDIO permission to enroll your real voice."

@@ -5,7 +5,7 @@ import dev.holovoice.xr.model.ExportFormat
 import java.util.Locale
 
 /**
- * Formats finalized captions using the same relative timeline as the phone companion.
+ * Formats the transcript using the same relative timeline as the phone companion.
  */
 object TranscriptFormatter {
 
@@ -96,6 +96,6 @@ object TranscriptFormatter {
 
     private fun normalizedSegments(segments: List<CaptionSegment>): List<CaptionSegment> =
         segments
-            .filter { it.isFinal && it.text.isNotBlank() }
+            .filter { (it.isFinal || it.retainedAtStop) && it.text.isNotBlank() }
             .sortedBy { it.startMs }
 }

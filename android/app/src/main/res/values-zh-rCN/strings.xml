@@ -176,6 +176,7 @@
     <string name="caption_direction_front">前方</string>
     <string name="caption_speaker_options">说话人选项</string>
     <string name="caption_input_level">麦克风电平</string>
+    <string name="export_finishing_caption">正在处理最后一句字幕…</string>
     <string name="export_choosing">请选择字幕的保存位置。</string>
     <string name="export_writing">正在保存…</string>
     <string name="export_cancelled">已取消保存，预览已保留。</string>

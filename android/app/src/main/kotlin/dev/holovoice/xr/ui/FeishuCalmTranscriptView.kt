@@ -362,6 +362,7 @@ fun FeishuCalmTranscriptView(
                             }
                         }
                         val message = when (state.exportSaveState) {
+                            ExportSaveState.PREPARING -> R.string.export_finishing_caption
                             ExportSaveState.CHOOSING -> R.string.export_choosing
                             ExportSaveState.WRITING -> R.string.export_writing
                             ExportSaveState.CANCELLED -> R.string.export_cancelled

@@ -27,6 +27,45 @@ class CaptionStateMachineTest {
     private val machine = CaptionStateMachine()
 
     @Test
+    fun explicitStopKeepsTheVisibleLineMarkedUnconfirmedWithoutPublishingLiveHypotheses() {
+        val tail = CaptionSegment("t-p", "t", "a", "Speaker A", false, "last words", startMs = 200, endMs = 800)
+        val prior = tail.copy(id = "p", utteranceId = "p", text = "first sentence", isFinal = true, startMs = 0)
+        val live = machine.ingestCaption(machine.ingestCaption(machine.initialState(), prior), tail)
+        val stopped = machine.retainStoppedPartials(live)
+        assertTrue(stopped.activePartialBySpeaker.isEmpty())
+        assertEquals(stopped, machine.retainStoppedPartials(stopped))
+        val retained = stopped.segments.last()
+        assertFalse(retained.isFinal)
+        assertTrue(retained.retainedAtStop)
+        assertFalse(tail.text == retained.text)
+        for (format in ExportFormat.values()) {
+            assertFalse(machine.generateExportPreview(live, format).exportPreviewContent!!.contains("last words"))
+            val text = machine.generateExportPreview(stopped, format).exportPreviewContent!!
+            assertTrue(text.contains("first sentence"))
+            assertTrue(text.contains(retained.text))
+        }
+    }
+
+    @Test
+    fun lateFinalReplacesStoppedDraftAcrossSpeakerReclassificationAndRejectsObsoletePartial() {
+        val tail = CaptionSegment("t-p", "t", "provisional", "A", false, "last words", translation = "原译")
+        val live = machine.ingestCaption(machine.initialState(), tail)
+        val final = tail.copy(id = "t", speakerId = "confirmed", speakerName = "B", text = "last words confirmed",
+            translation = null, isFinal = true)
+        for (before in listOf(live, machine.retainStoppedPartials(live))) {
+            val done = machine.ingestCaption(before, final)
+            assertEquals(1, done.segments.size)
+            assertEquals("confirmed", done.segments.single().speakerId)
+            assertEquals("last words confirmed", done.segments.single().text)
+            assertEquals("原译", done.segments.single().translation)
+            assertFalse(done.segments.single().retainedAtStop)
+            assertTrue(done.activePartialBySpeaker.isEmpty())
+            assertEquals(done, machine.ingestCaption(done, tail))
+            assertEquals(1, machine.ingestCaption(done, final).segments.size)
+        }
+    }
+
+    @Test
     fun startingCaptionsWithDeniedPermissionRequestsItAndLeavesTheMicrophoneClosed() {
         val controller = HoloVoiceController()
         controller.onPermissionsUpdated(micGranted = false, cameraGranted = false)

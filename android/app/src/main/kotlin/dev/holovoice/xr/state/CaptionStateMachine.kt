@@ -458,9 +458,11 @@ class CaptionStateMachine(
 
         if (segment.isFinal) {
             // Preserve existing live partial translation until final translation arrives
-            val prevPartialTrans = nextPartials.remove(segment.speakerId)
-                ?.takeIf { it.utteranceId == segment.utteranceId }
-                ?.translation
+            val matchingPartial = nextPartials.values.firstOrNull { it.utteranceId == segment.utteranceId }
+            nextPartials.entries.removeAll { it.value.utteranceId == segment.utteranceId }
+            val prevPartialTrans = matchingPartial?.translation ?: nextSegments.lastOrNull {
+                it.retainedAtStop && it.utteranceId == segment.utteranceId
+            }?.translation
             val mergedFinal = if (segment.translation.isNullOrBlank() && !prevPartialTrans.isNullOrBlank()) {
                 segment.copy(translation = prevPartialTrans, translatedPartial = true)
             } else {
@@ -473,6 +475,7 @@ class CaptionStateMachine(
                 nextSegments.add(mergedFinal)
             }
         } else {
+            if (nextSegments.any { it.isFinal && it.utteranceId == segment.utteranceId }) return state
             val prev = nextPartials[segment.speakerId]
             val mergedPartial = if (
                 segment.translation.isNullOrBlank() &&
@@ -667,6 +670,20 @@ class CaptionStateMachine(
             exportPreviewContent = content,
             exportSaveState = ExportSaveState.READY,
         )
+    }
+
+    /** Only an explicit user stop retains an unfinished line. A later decoder final replaces it by utterance ID. */
+    fun retainStoppedPartials(state: HoloVoiceUiState): HoloVoiceUiState {
+        if (state.activePartialBySpeaker.isEmpty()) return state
+        val rows = state.segments.associateByTo(linkedMapOf()) { it.utteranceId }
+        for (partial in state.activePartialBySpeaker.values) {
+            if (partial.text.isBlank() || rows[partial.utteranceId]?.isFinal == true) continue
+            rows[partial.utteranceId] = partial.copy(
+                text = RuntimeStrings.unconfirmedAtStop(partial.text),
+                retainedAtStop = true,
+            )
+        }
+        return state.copy(segments = rows.values.toList().takeLast(maxStoredSegments), activePartialBySpeaker = emptyMap())
     }
 
     fun closeExportPreview(state: HoloVoiceUiState): HoloVoiceUiState =
