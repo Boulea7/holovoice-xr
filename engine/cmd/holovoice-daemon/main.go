@@ -16,7 +16,6 @@ import (
 	"github.com/Boulea7/holovoice-xr/engine/internal/api"
 	"github.com/Boulea7/holovoice-xr/engine/internal/auth"
 	"github.com/Boulea7/holovoice-xr/engine/internal/hub"
-	"github.com/Boulea7/holovoice-xr/engine/internal/providers"
 	"github.com/Boulea7/holovoice-xr/engine/internal/store"
 	"github.com/Boulea7/holovoice-xr/engine/internal/translate"
 )
@@ -60,10 +59,6 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	resolvedLocalURL := *localASRURL
-	if resolvedLocalURL == "" {
-		resolvedLocalURL = providers.LocalASRConfigFromEnv("").EndpointURL
-	}
 	resolvedDB := strings.TrimSpace(*dbPath)
 	if resolvedDB == "" {
 		resolvedDB = store.DefaultDBPath()
@@ -91,7 +86,7 @@ func main() {
 			TranslateURL:   trCfg.BaseURL,
 			TranslateModel: trCfg.Model,
 		},
-		LocalASRURL:     resolvedLocalURL,
+		LocalASRURL:     *localASRURL,
 		LocalASRHTTPURL: *localASRHTTPURL,
 		DBPath:          resolvedDB,
 		AuthMode:        auth.Mode(strings.ToLower(strings.TrimSpace(*authMode))),

@@ -24,6 +24,25 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+func TestLocalWorkerEndpointDefaultsAndOverrides(t *testing.T) {
+	for _, tc := range []struct{ name, flagURL, envURL, envHTTP, wantWS, wantHTTP string }{
+		{"bundled worker", "", "", "", "ws://127.0.0.1:9490/ws/asr", "http://127.0.0.1:9489/health"},
+		{"explicit same origin", "wss://asr.example/audio", "ws://unused.example", "", "wss://asr.example/audio", "https://asr.example/health"},
+		{"environment same origin", "", "ws://127.0.0.1:9489/ws/asr", "", "ws://127.0.0.1:9489/ws/asr", "http://127.0.0.1:9489/health"},
+		{"explicit HTTP base", "", "", "http://other.example:7000", "ws://127.0.0.1:9490/ws/asr", "http://other.example:7000/health"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("LOCAL_ASR_URL", tc.envURL)
+			t.Setenv("LOCAL_ASR_HTTP_URL", tc.envHTTP)
+			cfg := LocalASRConfigFromEnv(tc.flagURL)
+			health, err := deriveLocalWorkerURL(cfg.EndpointURL, cfg.HTTPBaseURL, "/health")
+			if err != nil || cfg.EndpointURL != tc.wantWS || health != tc.wantHTTP {
+				t.Fatalf("audio=%q health=%q err=%v", cfg.EndpointURL, health, err)
+			}
+		})
+	}
+}
+
 func makeTestTonePCM16(freqHz float64, durSec float64, amp float64, rate int) []byte {
 	n := int(float64(rate) * durSec)
 	buf := make([]byte, n*2)

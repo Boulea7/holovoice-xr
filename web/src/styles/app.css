@@ -454,7 +454,7 @@
 
 .hv-caption-text.partial {
   font-style: italic;
-  color: rgba(226, 238, 255, 0.86);
+  color: var(--sp-text-secondary);
 }
 
 .hv-caption-translation {
@@ -727,7 +727,7 @@
 
 .hv-vn-dialogue.partial {
   font-style: italic;
-  color: rgba(230, 240, 255, 0.86);
+  color: var(--sp-text-secondary);
 }
 
 .hv-vn-translation {
@@ -867,7 +867,7 @@
 
 .hv-feishu-hud-text.partial {
   font-style: italic;
-  color: rgba(226, 238, 255, 0.84);
+  color: var(--sp-text-secondary);
 }
 
 .hv-feishu-hud-sub {
