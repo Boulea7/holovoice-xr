@@ -6,6 +6,8 @@ import android.content.Context
 import android.net.Uri
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
+import dev.holovoice.xr.asr.AsrLanguage
+import dev.holovoice.xr.asr.AsrRecognitionSettings
 import dev.holovoice.xr.asr.OnDeviceSpeechEngine
 import dev.holovoice.xr.audio.AudioFocusGate
 import dev.holovoice.xr.audio.HeadsetMicrophone
@@ -60,6 +62,7 @@ import kotlinx.coroutines.launch
 import dev.holovoice.xr.platform.LaunchActivity
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 
 /**
  * Shared stateful production controller for HoloVoice XR on PICO Space Pro (Android 16 ARM64):
@@ -102,6 +105,8 @@ class HoloVoiceController(
     private var onboardingStore: OnboardingGuideStore? = null
     private var appearanceStore: CaptionAppearanceStore? = null
     private var bookmarkStore: BookmarkStore? = null
+    private var recognitionStore: RecognitionPreferencesStore? = null
+    private var historyStore: TranscriptHistoryStore? = null
     private val onboardingMachine = OnboardingGuideMachine()
     private var mdnsDiscovery: MdnsDaemonDiscovery? = null
     private var initialized = false
@@ -220,12 +225,14 @@ class HoloVoiceController(
                         isFinal = true,
                         confidence = (final.confidence * 0.6f + classification.confidence * 0.4f).coerceIn(0.55f, 0.99f),
                         emotion = final.emotion,
+                        events = final.events,
                         startMs = final.startMs,
                         endMs = final.endMs,
                         computeTier = if (isPhoneCompanionAudio) ComputeTier.PHONE_COMPANION else ComputeTier.ON_DEVICE_OFFLINE,
                         sourceRole = if (isPhoneCompanionAudio) "interlocutor_mic" else "wearer_mic",
                     )
                     _state.update { machine.ingestCaption(it, seg) }
+                    persistHistoryAsync()
                     scheduleTranslationIfNeeded(seg)
                 }
 
@@ -250,9 +257,22 @@ class HoloVoiceController(
         this.appearanceStore = appearanceStore
         val bookmarkStore = BookmarkStore(appCtx)
         this.bookmarkStore = bookmarkStore
+        val recognitionStore = RecognitionPreferencesStore(appCtx)
+        this.recognitionStore = recognitionStore
+        val historyStore = TranscriptHistoryStore(appCtx)
+        this.historyStore = historyStore
         val savedSpeakers = store.loadSpeakers()
         val savedConfig = HoloVoiceConfigStore.load(appCtx)
-        val savedBookmarks = bookmarkStore.load()
+        val savedRecognition = recognitionStore.load()
+        // T17: restore durable transcript history under the idempotent hist: namespace so the
+        // engine's per-process utterance counter cannot overwrite restored rows.
+        val restoredHistory = TranscriptHistoryNamespace.restore(historyStore.load())
+        val savedBookmarks = bookmarkStore.load().map { bookmark ->
+            bookmark.copy(
+                segmentId = TranscriptHistoryNamespace.rewriteId(bookmark.segmentId),
+                utteranceId = TranscriptHistoryNamespace.rewriteId(bookmark.utteranceId),
+            )
+        }
 
         val micGranted = ContextCompat.checkSelfPermission(appCtx, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
@@ -273,6 +293,8 @@ class HoloVoiceController(
             ),
             appearance = appearanceStore.load(),
             bookmarks = savedBookmarks,
+            recognition = savedRecognition,
+            segments = restoredHistory,
         )
 
         refreshOnDeviceModels()
@@ -329,6 +351,46 @@ class HoloVoiceController(
         appearanceStore?.save(next)
     }
 
+    // ---- T17 recognition language, hotword vocabulary and transcript history ----
+
+    /** Sets the explicit on-device recognition language (AsrLanguage wire id; `auto` restores LangID). */
+    fun setRecognitionLanguage(wire: String) {
+        val normalized = AsrLanguage.fromWire(wire).wireId
+        val next = _state.value.recognition.copy(languageWire = normalized)
+        _state.update { it.copy(recognition = next) }
+        recognitionStore?.save(next)
+        applyRecognitionSettings(next)
+    }
+
+    /** Saves the hotword/terminology list; terms are trimmed, de-duplicated and bounded by C's normalizer. */
+    fun saveHotwords(terms: List<String>) {
+        val normalized = AsrRecognitionSettings(hotwords = terms).normalizedHotwords()
+        val next = _state.value.recognition.copy(hotwords = normalized)
+        _state.update { it.copy(recognition = next) }
+        recognitionStore?.save(next)
+        applyRecognitionSettings(next)
+    }
+
+    private fun recognitionSettings(prefs: RecognitionPreferences): AsrRecognitionSettings =
+        AsrRecognitionSettings(
+            language = AsrLanguage.fromWire(prefs.languageWire),
+            hotwords = prefs.hotwords,
+        )
+
+    /** Pushes language/hotword changes to the T24 engine (rebuilds recognizers on its JNI worker). */
+    private fun applyRecognitionSettings(prefs: RecognitionPreferences) {
+        val ctx = appContext ?: return
+        val file = File(ctx.filesDir, RecognitionPreferencesStore.HOTWORDS_FILE_NAME)
+        onDeviceEngine.configureHotwordsFile(file)
+        onDeviceEngine.updateRecognitionSettings(recognitionSettings(prefs))
+    }
+
+    /** Persists the current finalized transcript asynchronously (atomic JSON file write). */
+    private fun persistHistoryAsync() {
+        val snapshot = _state.value.segments
+        scope.launch(Dispatchers.IO) { historyStore?.save(snapshot) }
+    }
+
     fun onMicrophonePermissionResult(granted: Boolean) {
         val action = pendingMicAction ?: return
         pendingMicAction = null
@@ -368,7 +430,13 @@ class HoloVoiceController(
             )
         }
         if (!pack.status.ready) return
-        onDeviceEngine.initialize(pack) { ok, message ->
+        val recognition = _state.value.recognition
+        val hotwordsFile = File(ctx.filesDir, RecognitionPreferencesStore.HOTWORDS_FILE_NAME)
+        onDeviceEngine.initialize(
+            pack = pack,
+            settings = recognitionSettings(recognition),
+            hotwordsFile = hotwordsFile,
+        ) { ok, message ->
             scope.launch {
                 val offline = _state.value.activeComputeTier == ComputeTier.ON_DEVICE_OFFLINE
                 _state.update { cur ->
@@ -606,6 +674,11 @@ class HoloVoiceController(
             onEvent = { event ->
                 if (generation != sessionGeneration || !_state.value.sessionRequested) return@connectWebSocket
                 _state.update { cur -> machine.applyServerEvent(cur, event) }
+                if (event is HoloVoiceProtocol.ServerEvent.CaptionUpdate ||
+                    event is HoloVoiceProtocol.ServerEvent.Snapshot
+                ) {
+                    persistHistoryAsync()
+                }
                 if (event is HoloVoiceProtocol.ServerEvent.CaptionUpdate && event.segment.translation.isNullOrBlank()) {
                     scheduleTranslationIfNeeded(event.segment)
                 }
@@ -717,6 +790,7 @@ class HoloVoiceController(
                 onCaption = { segment ->
                     if (generation != sessionGeneration || !_state.value.sessionRequested) return@connect
                     _state.update { cur -> machine.ingestCaption(cur, segment) }
+                    persistHistoryAsync()
                     scheduleTranslationIfNeeded(segment)
                 },
                 onDisconnected = { reason ->
@@ -973,6 +1047,7 @@ class HoloVoiceController(
                 connectionStatus = ConnectionStatus.IDLE, statusBanner = null,
                 vadActive = false, vadEnergy = 0f)
         }
+        if (userRequested) persistHistoryAsync()
         closeSessionInputs(drain)
     }
 

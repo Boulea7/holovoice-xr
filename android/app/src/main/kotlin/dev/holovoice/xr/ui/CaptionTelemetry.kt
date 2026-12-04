@@ -70,6 +70,9 @@ object CaptionTelemetry {
         segment.emotion?.takeIf { it.isNotBlank() && it != "neutral" && it != "emo_unknown" }?.let {
             lines += CaptionTelemetryLine(CaptionTelemetryKind.EMOTION, it)
         }
+        if (segment.events.isNotEmpty()) {
+            lines += CaptionTelemetryLine(CaptionTelemetryKind.EVENTS, segment.events.joinToString(", "))
+        }
         return lines
     }
 }

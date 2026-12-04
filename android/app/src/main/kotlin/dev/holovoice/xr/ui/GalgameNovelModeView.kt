@@ -348,6 +348,12 @@ fun GalgameNovelModeView(
                     maxLines = 3,
                 )
             }
+
+            // T17 emotion + laughter/applause/music event tags (localized chips).
+            CaptionEventChips(
+                events = activeCaption?.events ?: emptyList(),
+                emotion = activeCaption?.emotion,
+            )
         }
     }
 

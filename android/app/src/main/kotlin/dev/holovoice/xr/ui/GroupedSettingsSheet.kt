@@ -38,6 +38,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.pico.spatial.ui.design.Button
+import com.pico.spatial.ui.design.ButtonDefaults
 import com.pico.spatial.ui.design.Slider
 import com.pico.spatial.ui.design.Text
 import dev.holovoice.xr.R
@@ -59,10 +61,13 @@ fun GroupedSettingsSheet(
     onAction: (SettingsAction) -> Unit,
     onToggleBilingual: () -> Unit,
     onAppearanceChange: (CaptionAppearanceSettings) -> Unit,
+    onRecognitionLanguageChange: (String) -> Unit = {},
+    onSaveHotwords: (List<String>) -> Unit = {},
 ) {
     var page by remember { mutableStateOf(SettingsPageState()) }
     var privacyOpen by remember { mutableStateOf(false) }
     var appearanceOpen by remember { mutableStateOf(false) }
+    var recognitionOpen by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -84,13 +89,14 @@ fun GroupedSettingsSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (page.openSection != null || privacyOpen || appearanceOpen) {
+                if (page.openSection != null || privacyOpen || appearanceOpen || recognitionOpen) {
                     CaptionIconButton(
                         label = R.string.settings_back,
                         glyph = R.drawable.ic_hv_chevron_left,
                         active = false,
                         onClick = {
                             when {
+                                recognitionOpen -> recognitionOpen = false
                                 appearanceOpen -> appearanceOpen = false
                                 privacyOpen -> privacyOpen = false
                                 else -> page = page.backToGroups()
@@ -101,6 +107,7 @@ fun GroupedSettingsSheet(
                 Text(
                     text = stringResource(
                         when {
+                            recognitionOpen -> R.string.settings_recognition
                             appearanceOpen -> R.string.settings_appearance
                             privacyOpen -> R.string.settings_privacy_title
                             page.openSection != null -> page.openSection!!.titleRes
@@ -121,6 +128,11 @@ fun GroupedSettingsSheet(
             }
 
             when {
+                recognitionOpen -> RecognitionPanel(
+                    state = state,
+                    onLanguageChange = onRecognitionLanguageChange,
+                    onSaveHotwords = onSaveHotwords,
+                )
                 appearanceOpen -> AppearancePanel(
                     settings = state.appearance,
                     onChange = onAppearanceChange,
@@ -134,12 +146,114 @@ fun GroupedSettingsSheet(
                         when (row.action) {
                             SettingsAction.OPEN_PRIVACY_SUMMARY -> privacyOpen = true
                             SettingsAction.OPEN_APPEARANCE -> appearanceOpen = true
+                            SettingsAction.OPEN_RECOGNITION -> recognitionOpen = true
                             SettingsAction.TOGGLE_BILINGUAL -> onToggleBilingual()
                             else -> onAction(row.action)
                         }
                     },
                     onToggleBilingual = onToggleBilingual,
                 )
+            }
+        }
+    }
+}
+
+/**
+ * T17 recognition panel: explicit ASR language chips (Auto / zh / en / ja / ko / yue, matching
+ * partition C's `AsrLanguage` wire ids) plus a hotword/terminology editor. Saving normalizes the
+ * vocabulary through the same bounds as the engine (`AsrRecognitionSettings.normalizedHotwords`)
+ * and the controller pushes it to the T24 engine and persists it.
+ */
+@Composable
+private fun RecognitionPanel(
+    state: HoloVoiceUiState,
+    onLanguageChange: (String) -> Unit,
+    onSaveHotwords: (List<String>) -> Unit,
+) {
+    var hotwordDraft by remember(state.recognition.hotwords) {
+        mutableStateOf(state.recognition.hotwords.joinToString("\n"))
+    }
+    val parsedTerms = remember(hotwordDraft) { parseHotwordDraft(hotwordDraft) }
+    Column(verticalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin)) {
+        Text(
+            text = stringResource(R.string.recognition_language),
+            style = HoloVoiceTokens.NameplateLabel,
+            color = HoloVoiceTokens.TextPrimary,
+        )
+        FlowLanguageChips(
+            selectedWire = state.recognition.languageWire,
+            onSelect = onLanguageChange,
+        )
+        Text(
+            text = stringResource(R.string.recognition_hotwords),
+            style = HoloVoiceTokens.NameplateLabel,
+            color = HoloVoiceTokens.TextPrimary,
+        )
+        HoloVoiceTextField(
+            value = hotwordDraft,
+            onValueChange = { hotwordDraft = it },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp),
+            placeholderText = stringResource(R.string.recognition_hotwords_placeholder),
+            singleLine = false,
+        )
+        Text(
+            text = stringResource(R.string.recognition_hotwords_hint),
+            style = HoloVoiceTokens.MetadataLabel,
+            color = HoloVoiceTokens.TextMetadata,
+        )
+        Text(
+            text = stringResource(R.string.recognition_hotwords_count, parsedTerms.size.coerceAtMost(200)),
+            style = HoloVoiceTokens.MetadataLabel,
+            color = HoloVoiceTokens.SelfSky,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            CaptionButton(
+                label = R.string.recognition_save,
+                onClick = { onSaveHotwords(parsedTerms) },
+                primary = true,
+            )
+        }
+    }
+}
+
+/** Parses the free-text hotword draft: newlines or commas separate terms; blanks dropped. */
+internal fun parseHotwordDraft(draft: String): List<String> =
+    draft.split('\n', ',', '，', ';', '；')
+        .map { it.trim().replace(Regex("\\s+"), " ") }
+        .filter { it.isNotEmpty() }
+        .distinct()
+        .take(200)
+
+@Composable
+private fun FlowLanguageChips(
+    selectedWire: String,
+    onSelect: (String) -> Unit,
+) {
+    val choices = listOf(
+        "auto" to R.string.recognition_auto,
+        "zh" to R.string.language_zh,
+        "en" to R.string.language_en,
+        "ja" to R.string.language_ja,
+        "ko" to R.string.language_ko,
+        "yue" to R.string.language_yue,
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        choices.forEach { (wire, labelRes) ->
+            val active = selectedWire.equals(wire, ignoreCase = true)
+            Button(
+                onClick = { onSelect(wire) },
+                modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin)
+                    .semantics { selected = active },
+                size = ButtonDefaults.Small,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (active) HoloVoiceTokens.PrimaryCtaContainer else HoloVoiceTokens.SlateGlassChip,
+                    contentColor = if (active) HoloVoiceTokens.PrimaryCtaContent else HoloVoiceTokens.ChipTextLight,
+                ),
+            ) {
+                Text(stringResource(labelRes), style = HoloVoiceTokens.NameplateLabel, maxLines = 1)
             }
         }
     }

@@ -35,6 +35,8 @@ enum class SettingsAction {
     OPEN_FULL_STAGE,
     REQUEST_CAMERA,
     OPEN_APP_SETTINGS,
+    /** T17 recognition language + hotword/terminology panel (handled inside the settings sheet). */
+    OPEN_RECOGNITION,
     /** Handled inside the settings sheet by the privacy summary panel (T07 canonical policy URL follows via contract A-T10). */
     OPEN_PRIVACY_SUMMARY,
 }
@@ -100,6 +102,13 @@ object SettingsCatalog {
                 action = SettingsAction.OPEN_APPEARANCE,
                 subtitleRes = R.string.settings_appearance_hint,
                 iconRes = R.drawable.ic_hv_spatial,
+            ),
+            SettingsRow.ActionRow(
+                id = "caption_recognition",
+                titleRes = R.string.settings_recognition,
+                action = SettingsAction.OPEN_RECOGNITION,
+                subtitleRes = R.string.settings_recognition_hint,
+                iconRes = R.drawable.ic_hv_translate,
             ),
             SettingsRow.ActionRow(
                 id = "translation_config",

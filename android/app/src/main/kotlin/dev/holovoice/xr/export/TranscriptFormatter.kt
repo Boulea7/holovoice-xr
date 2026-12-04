@@ -19,6 +19,7 @@ object TranscriptFormatter {
         ExportFormat.SRT -> toSrt(segments, includeTranslation)
         ExportFormat.VTT -> toVtt(segments, includeTranslation)
         ExportFormat.MARKDOWN -> toMarkdown(segments, includeTranslation, sessionTitle, bookmarkedIds)
+        ExportFormat.SCREENPLAY -> toScreenplay(segments, includeTranslation, sessionTitle, bookmarkedIds)
     }
 
     fun toSrt(segments: List<CaptionSegment>, includeTranslation: Boolean = true): String =
@@ -66,6 +67,42 @@ object TranscriptFormatter {
                 if (segment.id in bookmarkedIds) append(" ★")
                 append(": ").appendLine(segment.text.trim())
                 if (includeTranslation && !segment.translation.isNullOrBlank()) append("  > ").appendLine(segment.translation.trim())
+            }
+        }
+    }
+
+    /**
+     * T17 — screenplay / 台词本 format: one speaker block per finalized turn with the original
+     * line, the translation indented beneath, stable non-speech event ids in brackets and the T16
+     * bookmark star. Plain UTF-8 text (`.txt`) opens in any notes/script app and is shareable via
+     * the system share sheet. Event ids are the protocol-stable ids from the T24 engine
+     * (`laughter/applause/music/...`), kept language-neutral in the document.
+     */
+    fun toScreenplay(
+        segments: List<CaptionSegment>,
+        includeTranslation: Boolean = true,
+        sessionTitle: String = "HoloVoice XR Screenplay",
+        bookmarkedIds: Set<String> = emptySet(),
+    ): String {
+        val final = normalizedSegments(segments)
+        return buildString {
+            append("# ").appendLine(sessionTitle)
+            appendLine()
+            if (final.isEmpty()) {
+                appendLine("_No captions recorded yet._")
+                return@buildString
+            }
+            for (segment in final) {
+                val star = if (segment.id in bookmarkedIds) " ★" else ""
+                append("【").append(speaker(segment)).append("】").append(star).appendLine()
+                appendLine(segment.text.trim())
+                if (includeTranslation && !segment.translation.isNullOrBlank()) {
+                    append("    ").appendLine(segment.translation.trim())
+                }
+                if (segment.events.isNotEmpty()) {
+                    append("    [").append(segment.events.joinToString(" / ")).appendLine("]")
+                }
+                appendLine()
             }
         }
     }

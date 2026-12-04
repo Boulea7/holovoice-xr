@@ -71,6 +71,8 @@ data class HoloVoiceUiState(
     val micRmsLevel: Float = 0f,
     // T14 microphone occupancy/focus/coexistence status for the main-chrome mic capsule.
     val micStatus: MicStatus = MicStatus(),
+    // T17 explicit recognition language + hotword/terminology vocabulary (persisted by A store).
+    val recognition: RecognitionPreferences = RecognitionPreferences(),
     // Galgame / Visual Novel MR state
     val galgameBacklogOpen: Boolean = false,
     // Feishu Calm Live-Captions & Transcript Drawer state

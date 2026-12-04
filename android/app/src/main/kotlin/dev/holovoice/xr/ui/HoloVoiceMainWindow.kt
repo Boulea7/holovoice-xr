@@ -298,6 +298,8 @@ fun HoloVoiceMainWindow(
                 onClose = { controller.setOptionsOpen(false) },
                 onToggleBilingual = controller::toggleBilingual,
                 onAppearanceChange = { next -> controller.updateAppearance { next } },
+                onRecognitionLanguageChange = controller::setRecognitionLanguage,
+                onSaveHotwords = controller::saveHotwords,
                 onAction = { action ->
                     when (action) {
                         SettingsAction.OPEN_PROVIDERS -> {
@@ -325,6 +327,7 @@ fun HoloVoiceMainWindow(
                         SettingsAction.TOGGLE_BILINGUAL,
                         SettingsAction.OPEN_PRIVACY_SUMMARY,
                         SettingsAction.OPEN_APPEARANCE,
+                        SettingsAction.OPEN_RECOGNITION,
                         -> Unit // handled inside the sheet
                     }
                 },
