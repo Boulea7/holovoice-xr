@@ -180,6 +180,28 @@ def iter_markdown_files(root: Path):
             yield path
 
 
+def mask_code_spans(text: str) -> str:
+    """Replace code-fence and inline-code characters with spaces.
+
+    Newlines are preserved so line numbers from later regex scans stay
+    accurate. Links inside fenced snippets (e.g. badge embed examples that
+    use repository-root-relative paths meant for README) are not real
+    document links and must not be checked.
+    """
+    chars = list(text)
+    fence_re = re.compile(r"(`{3,}|~{3,})[^\n]*\n.*?\1", re.DOTALL)
+    for match in fence_re.finditer(text):
+        for i in range(match.start(), match.end()):
+            if chars[i] != "\n":
+                chars[i] = " "
+    masked = "".join(chars)
+    for match in re.finditer(r"`[^`\n]+`", masked):
+        for i in range(match.start(), match.end()):
+            if chars[i] != "\n":
+                chars[i] = " "
+    return "".join(chars)
+
+
 def check_links(root: Path) -> list[str]:
     """Resolve every local Markdown link target, including nested badge links."""
     errors: list[str] = []
@@ -187,7 +209,8 @@ def check_links(root: Path) -> list[str]:
         if not path.is_file():
             continue
         text = path.read_text(encoding="utf-8")
-        for match in LINK_TARGET_RE.finditer(text):
+        scan_text = mask_code_spans(text)
+        for match in LINK_TARGET_RE.finditer(scan_text):
             target = match.group(1).strip()
             if target.startswith(("http://", "https://", "mailto:", "#")):
                 continue

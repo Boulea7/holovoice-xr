@@ -31,6 +31,8 @@ Use this skill to install, provision, build, test, and operate **HoloVoice XR** 
 
 Run from the root of your `holovoice-xr` clone:
 
+> **Model provisioning paths.** The scripted ADB path below is the supported v0.2.0 path and needs no in-app download UI. An in-app model manager (model manifest, resumable download with checksum verification, license confirmation, extraction into the app external files directory, self-contained `ModelSetupScreen`) is planned in the offline-model workstream; once shipped, the headset onboarding/settings entry drives the same verified files and this script remains the advanced and CI path. The offline translation model follows the same download-and-license flow.
+
 ### Step 1: Download `sherpa-onnx v2.0.3` Static AAR & 5 Verified ONNX Models
 
 ```bash
@@ -167,7 +169,7 @@ curl -sS "http://127.0.0.1:9488/api/v1/transcript?finals_only=true&format=srt"
 # Companion spacepro CLI
 spacepro captions run --provider local
 spacepro captions speakers --json
-spacepro captions enroll --name "Me" --capture-mic --duration 3s
+spacepro captions enroll --name "Me" --capture-mic --duration-ms 3000
 ```
 
 ---
@@ -203,3 +205,91 @@ make audit
 | **LAN daemon returns `401 Unauthorized`** | `--auth-mode lan` requires Bearer token on non-loopback requests | Mint a 6-digit code via `POST http://127.0.0.1:9488/api/v1/pair/start` and claim on Space Pro, or use `adb reverse tcp:9488 tcp:9488` |
 | **Enrollment rejects with HTTP `400`** | Silent (`< -55 dBFS`), short (`< 500 ms`), or wrong embedding dimension (`!= 192`) | Speak clearly into a real microphone for `>= 2.5 s` while VAD bar is active |
 | **No translations in airplane mode** | GMS-free device has no local translator running at `127.0.0.1:8080` | Start `HY-MT1.5-1.8B` via `llama-server` on `:8080` (keeps total RSS `< 2.5 GB` within `~4.25 GB` Shared Space headroom) |
+| **Mac external USB mic goes silent after PICO Connect reconnect / sleep** | `ps_server` switches the CoreAudio default input to the PICO virtual mic and may hardware-mute the physical USB mic | Install the KIT CoreAudio guard: `spacepro mac audio-guard install --prefer-mic "<Physical Mic Name>" --fix-pico-settings --confirm`; verify with `spacepro mac audio-guard status` (see §8) |
+| **Daemon is gone after login, reboot or crash** | The manual Playbook B terminal process is not supervised | Install a user LaunchAgent per §7 (or the repository installer once `scripts/install-launchagent.sh` lands) and check `launchctl print gui/$(id -u)/dev.holovoice.daemon` |
+
+---
+
+## 7. Long-Running Daemon with a User LaunchAgent (macOS)
+
+For daily use and the 30-minute stability acceptance, run the Go daemon as a user-level LaunchAgent so it starts at login and is restarted after a crash. The Python ASR/CAM++ worker (`engine/local_asr/worker.py`, `:9489`/`:9490`) is a separate process; start it in a terminal (Playbook B Step 1) or wrap it with its own agent. The repository is adding a canonical `deploy/holovoice-daemon.plist` and `scripts/install-launchagent.sh` (with worker dependency checks and log handling); prefer that installer once merged. The manual recipe below works on the current tree.
+
+```bash
+mkdir -p "$HOME/Library/Logs/holovoice"
+# Build the daemon once (run this block from the clone root)
+(cd engine && go build -o holovoice-daemon ./cmd/holovoice-daemon)
+REPO_ROOT="$(pwd)"
+
+cat > "$HOME/Library/LaunchAgents/dev.holovoice.daemon.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>dev.holovoice.daemon</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>${REPO_ROOT}/engine/holovoice-daemon</string>
+    <string>--provider</string><string>local</string>
+    <string>--listen</string><string>0.0.0.0:9488</string>
+    <string>--local-asr-url</string><string>ws://127.0.0.1:9490/ws/asr</string>
+    <string>--local-asr-http-url</string><string>http://127.0.0.1:9489</string>
+    <string>--auth-mode</string><string>lan</string>
+    <string>--translator</string><string>auto</string>
+    <string>--target-lang</string><string>en</string>
+  </array>
+  <key>WorkingDirectory</key><string>${REPO_ROOT}/engine</string>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>${HOME}/Library/Logs/holovoice/daemon.log</string>
+  <key>StandardErrorPath</key><string>${HOME}/Library/Logs/holovoice/daemon.err.log</string>
+</dict>
+</plist>
+PLIST
+# Lint, then load and verify:
+plutil -lint "$HOME/Library/LaunchAgents/dev.holovoice.daemon.plist"
+launchctl bootstrap gui/$(id -u) "$HOME/Library/LaunchAgents/dev.holovoice.daemon.plist"
+launchctl kickstart -k gui/$(id -u)/dev.holovoice.daemon
+curl -sS http://127.0.0.1:9488/api/v1/health
+tail -f "$HOME/Library/Logs/holovoice/daemon.err.log"
+```
+
+Manage the agent:
+
+```bash
+launchctl print gui/$(id -u)/dev.holovoice.daemon | head -20   # state, PID, last exit
+launchctl kickstart -k gui/$(id -u)/dev.holovoice.daemon         # restart
+launchctl bootout gui/$(id -u)/dev.holovoice.daemon             # stop and unload
+```
+
+Rules from the machine collaboration policy: verify the existing daemon/worker processes and ports (`lsof -nP -iTCP:9488 -sTCP:LISTEN`, `lsof -nP -iTCP:9489 -sTCP:LISTEN`, `lsof -nP -iTCP:9490 -sTCP:LISTEN`) before loading the agent so you do not start a second writer on the same port; do not stop a daemon that an active acceptance session is using.
+
+---
+
+## 8. Microphone Coexistence and Mac Audio Guard
+
+HoloVoice's microphone boundary (verified in code):
+
+- On the headset, capture runs through one `AudioRecord` inside the `microphone`-type foreground service (`HoloVoiceAudioService`); captioning and voiceprint enrollment are mutually exclusive — enrollment uses the same capture boundary and caption streaming is paused while enrolling. The app never plays captured audio back and has no synthetic audio fallback.
+- The default source is `UNPROCESSED` with `CAMCORDER` then `MIC` fallback, so the headset's communication beamforming does not cancel a conversation partner standing in front of the wearer.
+- The headset shows the capture state with the `收音中` pill and RMS level bar; the persistent foreground-service notification is required by Android 16. A dedicated AudioFocus/preemption state machine and microphone status capsule are planned follow-up work; during the real-device acceptance window, manually avoid running another headset microphone app at the same time and confirm the wearer's own voice is never routed to the headset speakers.
+
+When the Mac is part of the session (Tier 2 daemon, Python worker, or PICO Connect streaming), protect the Mac input device with the pico-space-pro-kit audio guard. PICO Connect's `ps_server` can hijack the CoreAudio default input to the "PICO Virtual Microphone" and hardware-mute an external USB microphone on USB replug, wireless reconnect, sleep/wake or session rebuild:
+
+```bash
+# Read-only checks (safe during a session): guard state, default input, mute flags
+spacepro mac audio-guard status
+spacepro mac audio-guard audit
+
+# Install the zero-polling CoreAudio event guard (user LaunchAgent) and fix PICO settings
+spacepro mac audio-guard install --prefer-mic "<Your Physical Mic Name>" --fix-pico-settings --confirm
+
+# Remove it if needed (use the label printed by audit/status)
+spacepro mac audio-guard uninstall --label <guard-label> --confirm
+```
+
+Pre-session microphone checklist for a real-device acceptance or release-signing run:
+
+1. Headset: grant `RECORD_AUDIO` (and `CAMERA` for anchoring); start captions and confirm the level bar moves with real speech; speak a short phrase and confirm captions appear with no local audio playback.
+2. Mac: `spacepro mac audio-guard status` reports the guard loaded and the preferred physical input unmuted; `curl -sS http://127.0.0.1:9488/api/v1/health` reports the daemon and worker ready.
+3. Phone companion: for a remote phone over the internet, use an HTTPS-trusted companion address and grant the browser microphone; LAN HTTP is sufficient for pairing and caption reading on the same Wi-Fi.
+4. Coexistence with conference software (Feishu/Lark, Zoom, etc.) on the Mac or headset is a human real-device acceptance item: confirm both sides can capture and that HoloVoice does not抢占 the active input or play back the wearer's voice.

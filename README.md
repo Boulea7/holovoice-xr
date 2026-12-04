@@ -257,7 +257,7 @@ cd web && npm ci && npm run dev   # http://127.0.0.1:5176
 # Or manage via pico-space-pro-kit super-CLI
 spacepro captions run --provider local
 spacepro captions speakers --json
-spacepro captions enroll --name "Me" --capture-mic --duration 3s
+spacepro captions enroll --name "Me" --capture-mic --duration-ms 3000
 spacepro offline tunnel --profile holovoice
 ```
 

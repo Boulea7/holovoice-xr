@@ -224,6 +224,22 @@ class LinkCheckTests(unittest.TestCase):
         self.assertEqual(len(errors), 1)
         self.assertIn("broken local link -> ../missing.md", errors[0])
 
+    def test_links_inside_code_fences_ignored(self) -> None:
+        # Badge embed snippets use repo-root-relative paths inside a fence.
+        (self.root / "docs" / "kit.md").write_text(
+            "## Badges\n\n```markdown\n[![x](https://e/b.svg)](LICENSE)\n"
+            "[plain](android/vibelab.yaml)\n```\n\n[real](./PRIVACY.md)\n",
+            encoding="utf-8",
+        )
+        (self.root / "docs" / "PRIVACY.md").write_text("privacy", encoding="utf-8")
+        self.assertEqual(vs.check_links(self.root), [])
+
+    def test_mask_code_spans_preserves_newlines(self) -> None:
+        text = "line one\n`code` and [link](x.md)\nline three\n"
+        masked = vs.mask_code_spans(text)
+        self.assertEqual(masked.count("\n"), text.count("\n"))
+        self.assertNotIn("code", masked)
+
 
 class RealDraftTests(unittest.TestCase):
     """The committed D drafts must pass their own checker."""
