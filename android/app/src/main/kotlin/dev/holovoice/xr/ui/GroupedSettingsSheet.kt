@@ -63,6 +63,7 @@ fun GroupedSettingsSheet(
     onAppearanceChange: (CaptionAppearanceSettings) -> Unit,
     onRecognitionLanguageChange: (String) -> Unit = {},
     onSaveHotwords: (List<String>) -> Unit = {},
+    onOpenPrivacyPolicy: () -> Unit = {},
 ) {
     var page by remember { mutableStateOf(SettingsPageState()) }
     var privacyOpen by remember { mutableStateOf(false) }
@@ -137,7 +138,10 @@ fun GroupedSettingsSheet(
                     settings = state.appearance,
                     onChange = onAppearanceChange,
                 )
-                privacyOpen -> PrivacySummaryContent(onBack = { privacyOpen = false })
+                privacyOpen -> PrivacySummaryContent(
+                    onBack = { privacyOpen = false },
+                    onOpenFullPolicy = onOpenPrivacyPolicy,
+                )
                 page.openSection == null -> GroupList(onOpenGroup = { section -> page = page.open(section) })
                 else -> SectionRows(
                     section = page.openSection!!,
@@ -584,8 +588,19 @@ internal fun HoloSwitch(
 }
 
 @Composable
-private fun PrivacySummaryContent(onBack: () -> Unit) {
+private fun PrivacySummaryContent(
+    onBack: () -> Unit,
+    onOpenFullPolicy: () -> Unit,
+) {
     Column(verticalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin)) {
+        // Contract A-T10: entry to the full bilingual hosted policy (opened in the system browser
+        // via HoloVoiceOsHooks.openPrivacyPolicy; the URL constant lives in the hooks layer).
+        CaptionButton(
+            label = R.string.settings_privacy_full_policy,
+            onClick = onOpenFullPolicy,
+            primary = true,
+            icon = R.drawable.ic_hv_info,
+        )
         Text(
             text = stringResource(R.string.settings_privacy_body),
             style = HoloVoiceTokens.TranslationBody,

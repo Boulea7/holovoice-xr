@@ -1,6 +1,7 @@
 package dev.holovoice.xr
 
 import dev.holovoice.xr.diarize.SpeakerClusteringEngine
+import dev.holovoice.xr.hooks.HoloVoiceOsHooks
 import dev.holovoice.xr.state.CaptionStateMachine
 import dev.holovoice.xr.state.HoloVoiceUiState
 import dev.holovoice.xr.ui.HoloVoiceTokens
@@ -132,5 +133,15 @@ class SettingsCatalogTest {
     @Test
     fun settingsHitTargetsMeetThe60DpMinimum() {
         assertTrue(HoloVoiceTokens.HitMin.value >= 60f)
+    }
+
+    @Test
+    fun privacyFullPolicyEntryUsesHttpsRepositoryDocument() {
+        // Contract A-T10: the in-sheet privacy panel opens the bilingual policy via an HTTPS URL
+        // held in the hooks layer (the operator may swap it for the hosted store URL per D-T07).
+        val url = HoloVoiceOsHooks.PRIVACY_POLICY_URL
+        assertTrue("privacy URL must be https: $url", url.startsWith("https://"))
+        assertTrue("privacy URL must point at the bilingual PRIVACY.md: $url", url.contains("docs/PRIVACY.md"))
+        assertTrue(R.string.settings_privacy_full_policy != 0)
     }
 }

@@ -75,6 +75,9 @@
     <string name="settings_privacy_title">Privacy and data practices</string>
     <string name="settings_privacy_body">HoloVoice captures microphone audio for live transcription and, when camera placement is enabled, camera frames for face-anchored cards. On-device processing keeps audio and the 192-dimensional voiceprint on the headset; Mac/LAN and cloud tiers send audio only to the daemon or providers you configure. The voiceprint is stored in app-private storage and can be cleared from My Voice. Exports are saved through the system file picker under your control. The full hosted privacy policy is linked here once published.</string>
 
+    <!-- Contract A-T10: full bilingual privacy policy entry -->
+    <string name="settings_privacy_full_policy">View full privacy policy</string>
+
     <!-- T11 Caption appearance & accessibility -->
     <string name="settings_appearance">Caption appearance</string>
     <string name="settings_appearance_hint">Font size, contrast, spacing and speaker colors</string>

@@ -319,6 +319,7 @@ fun HoloVoiceMainWindow(
                 onAppearanceChange = { next -> controller.updateAppearance { next } },
                 onRecognitionLanguageChange = controller::setRecognitionLanguage,
                 onSaveHotwords = controller::saveHotwords,
+                onOpenPrivacyPolicy = { HoloVoiceOsHooks.openPrivacyPolicy(context) },
                 onAction = { action ->
                     when (action) {
                         SettingsAction.OPEN_PROVIDERS -> {
