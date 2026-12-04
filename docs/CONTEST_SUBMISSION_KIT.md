@@ -45,8 +45,18 @@
 
 ## 4. Vibe Lab Media & Verification Asset Checklist
 
+### v0.2.0 legacy media (dark-era captures, archived)
+
 - [x] `PXRC-Package-R1001` 3-layer `1024×1024` icon (`icon_3d_layer_0/1/2.png` + `icon_3d_sdf_0/1/2.png`, `layer_0` `circleMinA == 255`)
-- [x] `2560×1440` Wide Showcase Banner (`android/assets/banner-wide-2560x1440.png`) derived from verified privacy-scrubbed real on-headset capture (`spacepro system preflight` 5/5 OK)
-- [x] `1024×1024` Square Showcase Banner (`android/assets/banner-square-1024x1024.png`) derived from verified privacy-scrubbed real on-headset capture (`spacepro system preflight` 5/5 OK)
-- [x] Real on-headset privacy-scrubbed VR/MR demo MP4 (`holovoice-xr-showcase.mp4`, `1920×1080 @ 30fps`) attached to GitHub Release `v0.2.0` + `<1.8 MB` animated WebP preview (`docs/media/holovoice-xr-preview.webp`) embedded in `README.md`
+- [x] `2560×1440` Wide Showcase Banner — v0.2.0 dark composite now archived at `android/assets/archive/banner-wide-v0.2.0-dark-2560x1440.png` (originally `android/assets/banner-wide-2560x1440.png`), derived from verified privacy-scrubbed real on-headset capture (`spacepro system preflight` 5/5 OK)
+- [x] `1024×1024` Square Showcase Banner — v0.2.0 dark composite now archived at `android/assets/archive/banner-square-v0.2.0-dark-1024x1024.png` (originally `android/assets/banner-square-1024x1024.png`)
+- [x] Real on-headset privacy-scrubbed VR/MR demo MP4 (`holovoice-xr-showcase.mp4`, `1920×1080 @ 30fps`) attached to GitHub Release `v0.2.0` + `<1.8 MB` WebP preview now archived at `docs/media/archive/holovoice-xr-preview-v0.2.0-dark.webp`; the old dark trio is no longer embedded in the README first screen
 - [x] `spacepro system preflight` (5/5 OK), `spatial-lint --strict` (68 files, 0/0), & zero-leak privacy audit passed
+
+### T08 current light-UI store set (manifest: [`../store/ASSET_MANIFEST.md`](../store/ASSET_MANIFEST.md))
+
+- [x] Asset manifest with 6 required `2560×1440` detail slots + 4 category shots, machine-checkable dimensions/count validator (`python3 store/validate_store.py`) and 18 unit tests
+- [x] Old dark visuals archived out of active media paths; README visual section rewired to the current light start screen (`docs/media/caption-controls-headset.png`) and light phone companion (`docs/media/phone-companion-pairing.png`); all local links pass the docs audit
+- [ ] `detail-01-pairing` … `detail-06-settings` — six `2560×1440` current light-UI detail images (pairing, multi-speaker anchoring, bilingual galgame, export, offline, settings): **真机待验**, shot in the T06 real-device window after T01/T02 land
+- [ ] `cat-live-captions`, `cat-galgame`, `cat-full-space` category captures at target size: **真机待验** (empty-state and phone-companion category shots are already `ready`)
+- [ ] After capture: set manifest rows to `ready`, run `python3 store/validate_store.py --strict` and `make audit`, privacy-scrub every image, and tick this list before contest/store submission

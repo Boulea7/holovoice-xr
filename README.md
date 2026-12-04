@@ -29,19 +29,27 @@ The headset can also send speech to a paired Mac or a configured cloud recognize
 
 ---
 
-## Previous release capture / v0.2.0 实机画面
+## Visuals / 界面与素材
+
+The current interface uses the light Cloud Crystal language: white-glass surfaces, a dark primary button and restrained rims. The start screen below is the current light-theme Captions tab (empty state); the phone companion is the qualified 390 px light pairing page.
+
+当前界面采用浅色 Cloud Crystal 视觉语言：白玻璃表面、深色主钮与克制描边。下图为当前浅色主题「字幕」起点屏空态；手机伴侣为已隔离验收的 390px 浅色配对页。
 
 <p align="center">
-  <img src="./docs/media/holovoice-xr-preview.webp" alt="HoloVoice v0.2.0 showing the idle offline speech engine and phone settings" width="100%" />
+  <img src="./docs/media/caption-controls-headset.png" alt="HoloVoice XR current light Cloud Crystal start screen with the Start captions button" width="100%" />
 </p>
 
-> **v0.2.0 settings and idle headset capture** — Watch the full `1920×1080 @ 30fps` showcase video (`holovoice-xr-showcase.mp4`) and download prebuilt APKs, cross-platform `holovoice-daemon` binaries, and Vibe Lab banners in [**GitHub Release `v0.2.0`**](https://github.com/Boulea7/holovoice-xr/releases/tag/v0.2.0).
-
-| On-Device Offline Cloud Crystal HUD (`端侧 ARM64 离线引擎就绪`) | Phone microphone settings (`手机伴侣麦`) |
+| Current light start screen (`实时字幕 / Start captions`) | Phone companion pairing (`手机麦克风`, 390 px) |
 | :---: | :---: |
-| ![HoloVoice XR On-Device Offline Cloud Crystal HUD](./docs/media/holovoice-xr-poster.png) | ![HoloVoice XR Phone Companion Modal](./docs/media/holovoice-xr-qr-poster.png) |
+| ![HoloVoice XR light start screen](./docs/media/caption-controls-headset.png) | ![HoloVoice XR light phone companion pairing page](./docs/media/phone-companion-pairing.png) |
 
-*All on-headset showcase captures are privacy-scrubbed for public release (pairing QR, temporary LAN IP, and 6-digit pairing code blurred).*
+The store detail set — six `2560×1440` images covering pairing, multi-speaker anchoring, bilingual galgame dialogue, export, offline readiness and settings, plus the four category shots — is specified in [`store/ASSET_MANIFEST.md`](./store/ASSET_MANIFEST.md) with a dimension/count validator (`python3 store/validate_store.py --strict`). The final real-headset captures are produced in the T06 on-device acceptance window and are marked **真机待验 / device-pending** in the manifest; until then the slots stay `pending` and no staged mock is presented as a real capture.
+
+商店详情图组（6 张 2560×1440：配对、分人锚定、双语 galgame、导出、离线就绪、设置）与四类截图的规格、拍摄流程和尺寸/数量校验见 [`store/ASSET_MANIFEST.md`](./store/ASSET_MANIFEST.md)（`python3 store/validate_store.py --strict`）。最终真机画面在 T06 真机验收窗口拍摄，清单中标记为「真机待验」；在此之前槽位保持 `pending`，不以摆拍 mock 冒充真机证据。
+
+**Legacy v0.2.0 captures.** The earlier dark dense-panel captures (first-screen WebP preview, HUD poster, pairing-QR modal and the two Vibe Lab banners) are archived under [`docs/media/archive/`](./docs/media/archive/README.md) and [`android/assets/archive/`](./android/assets/archive/). The full `1920×1080 @ 30fps` showcase video (`holovoice-xr-showcase.mp4`), prebuilt APKs and daemon binaries remain attached to [**GitHub Release `v0.2.0`**](https://github.com/Boulea7/holovoice-xr/releases/tag/v0.2.0). All legacy captures were privacy-scrubbed (pairing QR, temporary LAN address and six-digit code blurred).
+
+**v0.2.0 历史画面。** 早期深色密集面板素材（首屏 WebP 预览、HUD 海报、配对 QR 弹窗与两张 Vibe Lab 横幅）已归档至 [`docs/media/archive/`](./docs/media/archive/README.md) 与 [`android/assets/archive/`](./android/assets/archive/)。完整 `1920×1080 @ 30fps` 展示视频、预编译 APK 与守护二进制仍附在 [**GitHub Release `v0.2.0`**](https://github.com/Boulea7/holovoice-xr/releases/tag/v0.2.0)。所有历史画面均已脱敏（配对 QR、临时局域网地址与六位码模糊）。
 
 ---
 
@@ -122,7 +130,7 @@ The top control switches between captions, dialogue and transcript. Options cont
 
 ### 4. Launcher artwork
 
-The native launcher uses the blue rings, three sound bars and white caption bubble first shipped in v0.1.0 and featured on the v0.2.0 release banner. Android builds the adaptive icon from the same three PICO layers. The WebSpatial client uses its original four-color sound bars for the browser tab and installed web app. [Original artwork](https://github.com/Boulea7/holovoice-xr/tree/499b48273fd64f465167aead9047a312deada113/android/app/src/main/res/drawable) · [Release banner](./android/assets/banner-square-1024x1024.png) · [Web icon](./web/public/favicon.svg)
+The native launcher uses the blue rings, three sound bars and white caption bubble first shipped in v0.1.0 and featured on the v0.2.0 release banner (the legacy dark composite is archived at [`android/assets/archive/banner-square-v0.2.0-dark-1024x1024.png`](./android/assets/archive/banner-square-v0.2.0-dark-1024x1024.png); a vector brand redo with denser icon densities is planned). Android builds the adaptive icon from the same three PICO layers. The WebSpatial client uses its original four-color sound bars for the browser tab and installed web app. [Original artwork](https://github.com/Boulea7/holovoice-xr/tree/499b48273fd64f465167aead9047a312deada113/android/app/src/main/res/drawable) · [Web icon](./web/public/favicon.svg)
 
 ---
 
