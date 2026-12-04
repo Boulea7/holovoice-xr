@@ -54,3 +54,8 @@ android/*.iml
 android/**/*.apk
 android/**/*.aab
 android/.vibelab/
+
+# HoloVoice release signing secrets (E-T05)
+android/keystore.properties
+*.jks
+*.keystore
