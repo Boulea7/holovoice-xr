@@ -8,6 +8,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -38,10 +39,22 @@ class HoloVoiceDaemonClientWireTest {
         @Volatile
         var capturedMethod: String? = null
 
+        @Volatile
+        var capturedBody: String? = null
+
+        @Volatile
+        var capturedAuthorization: String? = null
+
         override fun intercept(chain: Interceptor.Chain): Response {
             val request = chain.request()
             capturedUrl = request.url.toString()
             capturedMethod = request.method
+            capturedAuthorization = request.header("Authorization")
+            request.body?.let { body ->
+                val buffer = Buffer()
+                body.writeTo(buffer)
+                capturedBody = buffer.readUtf8()
+            }
             return Response.Builder()
                 .request(request)
                 .protocol(Protocol.HTTP_1_1)
@@ -89,5 +102,23 @@ class HoloVoiceDaemonClientWireTest {
         val wire = recorder.capturedUrl ?: error("pair/start request was not captured")
         assertTrue("loopback pair/start URL unchanged: $wire", wire.startsWith("http://127.0.0.1:9488/api/v1/pair/start"))
         assertTrue("loopback must not be aliased: $wire", !wire.contains("hv-lan-"))
+    }
+
+    @Test
+    fun postSpeakerMergeUsesMergeRouteAliasAndTargetBody() = runBlocking {
+        val lanHost = ip(10, 20, 30, 40)
+        val recorder = RecordingInterceptor(body = """{"ok":true}""")
+        val client = clientWith(recorder)
+        val config = ProviderConfig(daemonUrl = "http://$lanHost:9488", pairingToken = "pair-token")
+
+        val ok = client.postSpeakerMerge(config, sourceId = "sp-source", targetId = "sp-target")
+
+        assertTrue("merge POST must succeed against the recorded 200", ok)
+        assertEquals("POST", recorder.capturedMethod)
+        val wire = recorder.capturedUrl ?: error("merge request was not captured")
+        assertTrue("merge route path preserved: $wire", wire.contains("/api/v1/speakers/sp-source/merge"))
+        assertTrue("private host aliased for NSC: $wire", wire.contains("hv-lan-v4-10-20-30-40.local"))
+        assertEquals("Bearer pair-token", recorder.capturedAuthorization)
+        assertEquals("""{"target_id":"sp-target"}""", recorder.capturedBody)
     }
 }

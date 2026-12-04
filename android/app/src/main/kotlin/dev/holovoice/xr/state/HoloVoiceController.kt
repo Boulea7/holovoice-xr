@@ -1243,14 +1243,22 @@ class HoloVoiceController(
 
     /**
      * Merges [sourceId] into [targetId] locally (segments/partials/bookmarks/profiles) and
-     * persists. Daemon-tier propagation of the existing `speaker.merge` protocol frame needs a
-     * B-owned client sender (contract A-T15); the local merge is authoritative on the headset and
-     * survives restart via VoiceprintStore/TranscriptHistoryStore.
+     * persists. The merge is also propagated to the Mac/LAN daemon via the `speaker.merge`
+     * WS frame (contract A-T15); on the MAC_LAN tier the HTTP merge route is used as a
+     * fallback, mirroring speaker rename. The local merge is authoritative on the headset
+     * and survives restart via VoiceprintStore/TranscriptHistoryStore even when no daemon
+     * socket is connected.
      */
     fun mergeSpeakers(sourceId: String, targetId: String) {
         _state.update { machine.mergeSpeakers(it, sourceId, targetId) }
         persistSpeakersAsync()
         persistHistoryAsync()
+        daemonClient.sendSpeakerMerge(sourceId, targetId)
+        if (_state.value.activeComputeTier == ComputeTier.MAC_LAN) {
+            scope.launch {
+                daemonClient.postSpeakerMerge(_state.value.providerConfig, sourceId, targetId)
+            }
+        }
     }
 
     fun exportTranscript(format: ExportFormat) {

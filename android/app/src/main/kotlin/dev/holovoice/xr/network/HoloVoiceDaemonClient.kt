@@ -33,7 +33,7 @@ import java.util.concurrent.TimeUnit
  * Phone Companion `/ws/companion`, and unified 192-dim CAM++ enrollment sync.
  * Never hardcodes API keys, private IPs, or secrets.
  */
-class HoloVoiceDaemonClient(
+open class HoloVoiceDaemonClient(
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.SECONDS)
@@ -128,6 +128,16 @@ class HoloVoiceDaemonClient(
     fun sendSpeakerRename(speakerId: String, newName: String): Boolean {
         val ws = activeSocket ?: return false
         return ws.send(HoloVoiceProtocol.encodeSpeakerRename(speakerId, newName))
+    }
+
+    /**
+     * Propagates a two-speaker merge to the daemon over the `speaker.merge` WS
+     * control frame (contract A-T15). The daemon runs registry.Merge, records the
+     * merge, reattributes segments and rebroadcasts `speaker.update`.
+     */
+    open fun sendSpeakerMerge(sourceId: String, targetId: String): Boolean {
+        val ws = activeSocket ?: return false
+        return ws.send(HoloVoiceProtocol.encodeSpeakerMerge(sourceId, targetId))
     }
 
     fun sendProviderSelect(provider: ProviderKind, targetLang: String, bilingual: Boolean): Boolean {
@@ -245,6 +255,25 @@ class HoloVoiceDaemonClient(
         runCatching {
             val url = toHttpUrl(config.daemonUrl, "/api/v1/speakers/$speakerId/anchor")
             val payload = HoloVoiceProtocol.encodeSpeakerAnchor(speakerId, anchor).toRequestBody(jsonMediaType)
+            val req = Request.Builder().url(wireUrl(url)).applyAuth(config).post(payload).build()
+            httpClient.newCall(req).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
+    }
+
+    /**
+     * HTTP fallback for [sendSpeakerMerge] on Mac/LAN tiers where the control
+     * socket may not carry the frame; mirrors `POST /api/v1/speakers/:id/merge`
+     * with `{"target_id":"..."}` (contract A-T15).
+     */
+    suspend fun postSpeakerMerge(
+        config: ProviderConfig,
+        sourceId: String,
+        targetId: String,
+    ): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val url = toHttpUrl(config.daemonUrl, "/api/v1/speakers/$sourceId/merge")
+            val escapedTarget = targetId.replace("\\", "\\\\").replace("\"", "\\\"")
+            val payload = """{"target_id":"$escapedTarget"}""".toRequestBody(jsonMediaType)
             val req = Request.Builder().url(wireUrl(url)).applyAuth(config).post(payload).build()
             httpClient.newCall(req).execute().use { it.isSuccessful }
         }.getOrDefault(false)
