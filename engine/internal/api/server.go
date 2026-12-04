@@ -508,6 +508,7 @@ func (s *Server) handleRawCaption(raw providers.RawCaption) {
 		IsFinal:     raw.IsFinal,
 		Confidence:  conf,
 		Emotion:     raw.Emotion,
+		Events:      raw.Events,
 		StartMs:     raw.StartMs,
 		EndMs:       raw.EndMs,
 		Anchor:      &anchor,
@@ -1105,6 +1106,7 @@ type captionPushRequest struct {
 	TargetLang  string            `json:"target_lang"`
 	UtteranceID string            `json:"utterance_id"`
 	Emotion     string            `json:"emotion"`
+	Events      []string          `json:"events"`
 	Confidence  float64           `json:"confidence"`
 	IsFinal     *bool             `json:"is_final"`
 	Anchor      *diarize.Anchor3D `json:"anchor"`
@@ -1191,6 +1193,7 @@ func (s *Server) injectCaption(req captionPushRequest) (hub.CaptionSegment, erro
 		IsFinal:     isFinal,
 		Confidence:  conf,
 		Emotion:     strings.TrimSpace(req.Emotion),
+		Events:      hub.NormalizeEventIDs(req.Events...),
 	}
 	if req.Anchor != nil {
 		anchor := req.Anchor.NormalizeCoords()
@@ -1498,6 +1501,8 @@ func (s *Server) handleWSControlMessage(ctx context.Context, meta *wsSessionMeta
 		Translation string            `json:"translation"`
 		Lang        string            `json:"lang"`
 		UtteranceID string            `json:"utterance_id"`
+		Emotion     string            `json:"emotion"`
+		Events      []string          `json:"events"`
 		IsFinal     *bool             `json:"is_final"`
 		Confidence  float64           `json:"confidence"`
 		Anchor      *diarize.Anchor3D `json:"anchor"`
@@ -1530,6 +1535,8 @@ func (s *Server) handleWSControlMessage(ctx context.Context, meta *wsSessionMeta
 			Lang:        msg.Lang,
 			TargetLang:  msg.TargetLang,
 			UtteranceID: msg.UtteranceID,
+			Emotion:     msg.Emotion,
+			Events:      msg.Events,
 			Confidence:  msg.Confidence,
 			IsFinal:     msg.IsFinal,
 			Anchor:      msg.Anchor,

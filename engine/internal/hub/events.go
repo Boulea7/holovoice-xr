@@ -17,23 +17,27 @@ const (
 
 // CaptionSegment represents a live partial hypothesis or finalized utterance bound to a speaker.
 type CaptionSegment struct {
-	ID          string            `json:"id"`
-	UtteranceID string            `json:"utterance_id"`
-	SpeakerID   string            `json:"speaker_id"`
-	SpeakerName string            `json:"speaker_name"`
-	IsSelf      bool              `json:"is_self"`
-	SourceRole  string            `json:"source_role,omitempty"`
-	ComputeTier string            `json:"compute_tier,omitempty"`
-	Text        string            `json:"text"`
-	Translation string            `json:"translation,omitempty"`
-	Lang        string            `json:"lang"`
-	TargetLang  string            `json:"target_lang,omitempty"`
-	IsFinal     bool              `json:"is_final"`
-	Confidence  float64           `json:"confidence"`
-	Emotion     string            `json:"emotion,omitempty"`
-	StartMs     int64             `json:"start_ms"`
-	EndMs       int64             `json:"end_ms"`
-	Anchor      *diarize.Anchor3D `json:"anchor,omitempty"`
+	ID          string  `json:"id"`
+	UtteranceID string  `json:"utterance_id"`
+	SpeakerID   string  `json:"speaker_id"`
+	SpeakerName string  `json:"speaker_name"`
+	IsSelf      bool    `json:"is_self"`
+	SourceRole  string  `json:"source_role,omitempty"`
+	ComputeTier string  `json:"compute_tier,omitempty"`
+	Text        string  `json:"text"`
+	Translation string  `json:"translation,omitempty"`
+	Lang        string  `json:"lang"`
+	TargetLang  string  `json:"target_lang,omitempty"`
+	IsFinal     bool    `json:"is_final"`
+	Confidence  float64 `json:"confidence"`
+	Emotion     string  `json:"emotion,omitempty"`
+	// Events carries the stable non-speech event ids (laughter/applause/music/
+	// cough/cry/breath/audio_event/other) normalized from the SenseVoice tag
+	// vocabulary by the ASR worker and/or the provider/api layers (contract C-T24).
+	Events  []string          `json:"events,omitempty"`
+	StartMs int64             `json:"start_ms"`
+	EndMs   int64             `json:"end_ms"`
+	Anchor  *diarize.Anchor3D `json:"anchor,omitempty"`
 }
 
 // Event is the canonical JSON wire envelope pushed over WS /ws/captions, SSE /api/v1/events, and --ndjson.

@@ -32,8 +32,11 @@ from worker import (  # noqa: E402
     RecognitionResult,
     VadUtteranceBuffer,
     WhisperCppBridgeBackend,
+    extract_embedded_event_tags,
     make_http_server,
     make_unix_server,
+    normalize_event_id,
+    normalize_event_ids,
     wrap_pcm16_as_wav,
 )
 
@@ -321,6 +324,57 @@ class TestVadUtteranceBufferingAndTransports(unittest.TestCase):
                 unix_srv.shutdown()
                 unix_srv.server_close()
         processor.shutdown()
+
+
+class TestSenseVoiceEventNormalization(unittest.TestCase):
+    """Contract C-T24: raw SenseVoice event tags become the stable wire ids."""
+
+    def test_normalize_single_event_tokens(self) -> None:
+        cases = {
+            "laughter": "laughter",
+            "LAUGHTER": "laughter",
+            "<|Laughter|>": "laughter",
+            "<|Applause|>": "applause",
+            "applause": "applause",
+            "<|BGM|>": "music",
+            "bgm": "music",
+            "music": "music",
+            "cough": "cough",
+            "cry": "cry",
+            "breath": "breath",
+            "aed": "audio_event",
+            "audio_event": "audio_event",
+            "event_unk": "other",
+            "other": "other",
+            "speech": "",
+            "<|Speech|>": "",
+            "": "",
+            None: "",
+        }
+        for raw, expected in cases.items():
+            self.assertEqual(normalize_event_id(raw), expected, msg=f"raw={raw!r}")
+
+    def test_normalize_event_ids_dedupes_and_orders(self) -> None:
+        self.assertEqual(
+            normalize_event_ids(["laughter", "<|Applause|>", "bgm", "aed", "event_unk", "music", "bogus"]),
+            ["laughter", "applause", "music", "audio_event", "other"],
+        )
+        self.assertEqual(normalize_event_ids(["cough", "cough", "cry"]), ["cough", "cry"])
+        self.assertEqual(normalize_event_ids([]), [])
+
+    def test_extract_embedded_event_tags(self) -> None:
+        self.assertEqual(
+            extract_embedded_event_tags("<|zh|><|HAPPY|>哈哈<|Laughter|>"),
+            ["zh", "HAPPY", "Laughter"],
+        )
+        self.assertEqual(extract_embedded_event_tags("plain text without tags"), [])
+        self.assertEqual(extract_embedded_event_tags(""), [])
+
+    def test_recognition_result_carries_events(self) -> None:
+        rec = RecognitionResult(text="hi")
+        self.assertEqual(rec.events, [])
+        rec2 = RecognitionResult(text="ha", events=normalize_event_ids(["<|Laughter|>"]))
+        self.assertEqual(rec2.events, ["laughter"])
 
 
 if __name__ == "__main__":

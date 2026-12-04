@@ -1,5 +1,6 @@
 package dev.holovoice.xr.protocol
 
+import dev.holovoice.xr.asr.SenseVoiceTags
 import dev.holovoice.xr.model.CaptionSegment
 import dev.holovoice.xr.model.ComputeTier
 import dev.holovoice.xr.model.ProviderKind
@@ -254,6 +255,7 @@ object HoloVoiceProtocol {
             isFinal = isFinal,
             confidence = obj.flt("confidence") ?: 0.92f,
             emotion = obj.str("emotion"),
+            events = parseEvents(obj),
             startMs = obj.lng("start_ms", "startMs") ?: 0L,
             endMs = obj.lng("end_ms", "endMs") ?: 0L,
             anchor = anchor,
@@ -261,6 +263,47 @@ object HoloVoiceProtocol {
             sourceRole = sourceRole,
         )
     }
+
+    /**
+     * Parses the T24/C-T24 non-speech event vocabulary from a segment payload:
+     * `events` as a JSON string array (preferred), a single `events` string, or the
+     * legacy single `event` field. Stable wire ids pass through; raw SenseVoice tag
+     * forms (`<|Laughter|>`, `bgm`, `aed`, ...) are normalized via [SenseVoiceTags].
+     * Duplicates are removed and order is preserved.
+     */
+    fun parseEvents(obj: JsonObject): List<String> {
+        val raw = mutableListOf<String>()
+        when (val events = obj["events"]) {
+            is JsonArray -> events.forEach { element ->
+                (element as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }?.let(raw::add)
+            }
+            is JsonPrimitive -> events.contentOrNull?.takeIf { it.isNotBlank() }?.let(raw::add)
+            else -> Unit
+        }
+        obj.str("event")?.takeIf { it.isNotBlank() }?.let(raw::add)
+
+        val stable = LinkedHashSet<String>()
+        raw.forEach { value ->
+            val trimmed = value.trim()
+            if (trimmed in STABLE_EVENT_IDS) {
+                stable.add(trimmed)
+            } else {
+                SenseVoiceTags.normalizeEvent(trimmed)?.let(stable::add)
+            }
+        }
+        return stable.toList()
+    }
+
+    private val STABLE_EVENT_IDS: Set<String> = setOf(
+        SenseVoiceTags.EVENT_LAUGHTER,
+        SenseVoiceTags.EVENT_APPLAUSE,
+        SenseVoiceTags.EVENT_MUSIC,
+        SenseVoiceTags.EVENT_COUGH,
+        SenseVoiceTags.EVENT_CRY,
+        SenseVoiceTags.EVENT_BREATH,
+        "audio_event",
+        SenseVoiceTags.EVENT_OTHER,
+    )
 
     private fun parseAnchor(obj: JsonObject?): SpatialAnchor3D? {
         if (obj == null) return null
