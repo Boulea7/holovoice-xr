@@ -200,6 +200,91 @@ jobs:
                           if (x - cx) ** 2 + dy2 <= r2:
                               assert row[x * 4 + 3] == 255, f"{path} non-opaque pixel at ({x},{y})"
               print(f"PXRC-R1001 opaque inscribed circle OK: {path}")
+
+          # 3. T18 multi-density launcher badges (contract A-T18): every shipped density
+          #    PNG must be an 8-bit square at its exact pixel size and a circular badge
+          #    with fully transparent corners. The 1024 xxxhdpi slot stays the PXRC/store
+          #    master (runtime uses the anydpi-v26 adaptive vector; the IconDipSize lint
+          #    warning for the 1024px slot is an accepted, documented trade-off).
+          def read_png_rgba(path):
+              data = open(path, "rb").read()
+              assert data[:8] == b"\x89PNG\r\n\x1a\n", f"Invalid PNG signature: {path}"
+              pos, ihdr, idat = 8, None, bytearray()
+              while pos < len(data):
+                  length = struct.unpack(">I", data[pos:pos + 4])[0]
+                  ctype = data[pos + 4:pos + 8]
+                  chunk = data[pos + 8:pos + 8 + length]
+                  pos += 12 + length
+                  if ctype == b"IHDR":
+                      ihdr = struct.unpack(">IIBBBBB", chunk)
+                  elif ctype == b"IDAT":
+                      idat.extend(chunk)
+              w, h, bit_depth, color_type, _, _, _ = ihdr
+              assert bit_depth == 8, f"{path} bit depth {bit_depth} != 8"
+              raw = zlib.decompress(bytes(idat))
+              channels = {0: 1, 2: 3, 4: 2, 6: 4}[color_type]
+              stride = 1 + w * channels
+              prev = bytearray(w * channels)
+              rgba = bytearray()
+              for y in range(h):
+                  filt = raw[y * stride]
+                  row = bytearray(raw[y * stride + 1:(y + 1) * stride])
+                  if filt == 1:
+                      for i in range(channels, len(row)):
+                          row[i] = (row[i] + row[i - channels]) & 0xFF
+                  elif filt == 2:
+                      for i in range(len(row)):
+                          row[i] = (row[i] + prev[i]) & 0xFF
+                  elif filt == 3:
+                      for i in range(len(row)):
+                          left = row[i - channels] if i >= channels else 0
+                          row[i] = (row[i] + ((left + prev[i]) >> 1)) & 0xFF
+                  elif filt == 4:
+                      for i in range(len(row)):
+                          left = row[i - channels] if i >= channels else 0
+                          up = prev[i]
+                          up_left = prev[i - channels] if i >= channels else 0
+                          p = left + up - up_left
+                          pa, pb, pc = abs(p - left), abs(p - up), abs(p - up_left)
+                          predictor = left if (pa <= pb and pa <= pc) else (up if pb <= pc else up_left)
+                          row[i] = (row[i] + predictor) & 0xFF
+                  if color_type == 6:
+                      rgba.extend(row)
+                  elif color_type == 2:
+                      for x in range(w):
+                          rgba.extend([row[x * 3], row[x * 3 + 1], row[x * 3 + 2], 255])
+                  elif color_type == 0:
+                      for x in range(w):
+                          v = row[x]
+                          rgba.extend([v, v, v, 255])
+                  elif color_type == 4:
+                      for x in range(w):
+                          rgba.extend([row[x * 2], row[x * 2], row[x * 2], row[x * 2 + 1]])
+                  else:
+                      raise AssertionError(f"unsupported PNG color type {color_type}: {path}")
+                  prev = row
+              return w, h, color_type, rgba
+
+          density_badges = [
+              ("android/app/src/main/res/mipmap-mdpi/ic_spatial_launcher.png", 48),
+              ("android/app/src/main/res/mipmap-hdpi/ic_spatial_launcher.png", 72),
+              ("android/app/src/main/res/mipmap-xhdpi/ic_spatial_launcher.png", 96),
+              ("android/app/src/main/res/mipmap-xxhdpi/ic_spatial_launcher.png", 144),
+              ("android/app/src/main/res/mipmap-nodpi/ic_spatial_launcher.png", 512),
+              ("android/app/src/main/res/mipmap-xxxhdpi/ic_spatial_launcher.png", 1024),
+          ]
+          for path, size in density_badges:
+              assert os.path.isfile(path), f"Missing T18 density launcher PNG: {path}"
+              w, h, color_type, pixels = read_png_rgba(path)
+              assert (w, h) == (size, size), f"{path} size {(w, h)} != ({size}, {size})"
+              corner_alphas = [
+                  pixels[(cy * size + cx) * 4 + 3]
+                  for cx, cy in [(0, 0), (size - 1, 0), (0, size - 1), (size - 1, size - 1)]
+              ]
+              assert all(alpha == 0 for alpha in corner_alphas), (
+                  f"{path} corner alphas {corner_alphas} expected all transparent"
+              )
+              print(f"T18 density badge OK: {path} {size}x{size} 8-bit color_type={color_type} corners transparent")
           PY
 
   android-release-signed:
