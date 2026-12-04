@@ -45,6 +45,19 @@
     <string name="perm_camera_granted">相机追踪已就绪</string>
     <string name="perm_camera_optional_hint">未开相机时，注视钉选 WorldAnchor 与径向座次始终可用。</string>
 
+    <!-- T09 首启三步引导 -->
+    <string name="onboarding_step_indicator">第 %1$d 步，共 3 步</string>
+    <string name="onboarding_mic_title">启用麦克风</string>
+    <string name="onboarding_mic_body">实时字幕来自真实麦克风语音。稍后可在「语音与翻译」中选择端侧离线处理或你自己的 Mac/LAN 守护进程。</string>
+    <string name="onboarding_camera_title">相机用于说话人定位（可选）</string>
+    <string name="onboarding_camera_body">相机追踪人脸，让每张双语字幕卡落在说话人下方；画面只留在头显上。也可以跳过，改用注视钉选、径向座次或底部跟随。</string>
+    <string name="onboarding_ready_title">准备开始</string>
+    <string name="onboarding_ready_body">点击「开始字幕」后自然交谈即可。随时可用「字幕位置」切换人脸追踪、注视钉选、径向座次或底部跟随。</string>
+    <string name="onboarding_skip_camera">暂时跳过相机</string>
+    <string name="onboarding_next">下一步</string>
+    <string name="onboarding_explore">先看看界面</string>
+    <string name="onboarding_recovery_title">麦克风权限未开启</string>
+
     <!-- 多模式 3D 说话人锚定 -->
     <string name="spatial_mr_title">实时字幕</string>
     <string name="anchor_mode_face">人脸追踪</string>

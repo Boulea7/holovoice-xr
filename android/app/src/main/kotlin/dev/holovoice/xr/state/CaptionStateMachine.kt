@@ -82,6 +82,8 @@ data class HoloVoiceUiState(
     val voiceprintModal: VoiceprintOnboardingState = VoiceprintOnboardingState(),
     val providerModal: ProviderModalState = ProviderModalState(),
     val statusBanner: String? = null,
+    // T09 first-launch three-step guide (mic -> optional camera/face -> ready)
+    val onboarding: OnboardingGuideState = OnboardingGuideState(),
 ) {
     val onDeviceModelsReady: Boolean get() = modelStatus.ready
     val missingModels: List<String> get() = modelStatus.missingFiles

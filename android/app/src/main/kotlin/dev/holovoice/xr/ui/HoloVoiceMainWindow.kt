@@ -180,6 +180,7 @@ fun HoloVoiceMainWindow(
                             onCapture = onCapture,
                             onOpenProviders = controller::openProviderModal,
                             onRefreshModels = controller::refreshOnDeviceModels,
+                            onOpenAppSettings = { LaunchActivity.openAppSettings() },
                         )
 
                         DisplayMode.GALGAME_VN -> GalgameNovelModeView(
@@ -264,6 +265,26 @@ fun HoloVoiceMainWindow(
                     if (!controller.state.value.sessionRequested) controller.startCaptions()
                 },
                 onClose = spatial::closeCompanionModal,
+            )
+        }
+
+        // T09 first-launch three-step guide (mic -> optional camera/face -> ready).
+        AnimatedVisibility(
+            visible = state.onboarding.visible,
+            enter = modalEnter,
+            exit = modalExit,
+        ) {
+            OnboardingGuideOverlay(
+                state = state,
+                onRequestMicrophone = { LaunchActivity.requestMicrophonePermission() },
+                onRequestCamera = { LaunchActivity.requestCameraPermission() },
+                onSkipCamera = controller::skipOnboardingCamera,
+                onNext = controller::advanceOnboarding,
+                onStart = { controller.finishOnboarding(startCaptionsAfter = true) },
+                onDismiss = { controller.finishOnboarding(startCaptionsAfter = false) },
+                onOpenAppSettings = { LaunchActivity.openAppSettings() },
+                onRefreshModels = controller::refreshOnDeviceModels,
+                onOpenProviders = controller::openProviderModal,
             )
         }
     }
@@ -469,6 +490,7 @@ fun FullMrStageContent(
                 onCapture = onCapture,
                 onOpenProviders = controller::openProviderModal,
                 onRefreshModels = controller::refreshOnDeviceModels,
+                onOpenAppSettings = { LaunchActivity.openAppSettings() },
                 isFullStage = true,
             )
         }

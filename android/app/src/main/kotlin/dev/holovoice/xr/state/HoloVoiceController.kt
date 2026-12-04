@@ -96,6 +96,8 @@ class HoloVoiceController(
     private var exportDraft: TranscriptDocument? = null
     @Volatile private var stopDrain: CompletableDeferred<Unit>? = null
     private var voiceprintStore: VoiceprintStore? = null
+    private var onboardingStore: OnboardingGuideStore? = null
+    private val onboardingMachine = OnboardingGuideMachine()
     private var mdnsDiscovery: MdnsDaemonDiscovery? = null
     private var initialized = false
     private enum class MicrophoneAction { CAPTIONS, ENROLLMENT }
@@ -234,6 +236,8 @@ class HoloVoiceController(
 
         val store = VoiceprintStore(appCtx)
         voiceprintStore = store
+        val guideStore = OnboardingGuideStore(appCtx)
+        onboardingStore = guideStore
         val savedSpeakers = store.loadSpeakers()
         val savedConfig = HoloVoiceConfigStore.load(appCtx)
 
@@ -249,6 +253,11 @@ class HoloVoiceController(
             micPermissionGranted = micGranted,
             cameraPermissionGranted = cameraGranted,
             phoneCompanionEndpoint = phoneCompanionReceiver.endpointUrl,
+            onboarding = onboardingMachine.forFirstLaunch(
+                completedBefore = guideStore.isCompleted(),
+                micGranted = micGranted,
+                cameraGranted = cameraGranted,
+            ),
         )
 
         refreshOnDeviceModels()
@@ -259,6 +268,10 @@ class HoloVoiceController(
     fun onPermissionsUpdated(micGranted: Boolean, cameraGranted: Boolean) {
         val wasMicGranted = _state.value.micPermissionGranted
         _state.update { machine.updatePermissions(it, micGranted, cameraGranted) }
+        // T09: keep the three-step guide and its denied-recovery state in sync with live permissions.
+        _state.update {
+            it.copy(onboarding = onboardingMachine.onPermissions(it.onboarding, micGranted, cameraGranted))
+        }
         if (!micGranted && wasMicGranted) {
             if (_state.value.voiceprintModal.stage == VoiceprintStage.RECORDING) {
                 failEnrollment(RuntimeStrings.enrollNeedsMicPermission())
@@ -266,6 +279,29 @@ class HoloVoiceController(
             if (_state.value.activeComputeTier != ComputeTier.PHONE_COMPANION) stopSession(userRequested = false)
         } else if (micGranted && !wasMicGranted && pendingMicAction != null) {
             onMicrophonePermissionResult(true)
+        }
+    }
+
+    // ---- T09 first-launch three-step guide ----
+
+    fun skipOnboardingCamera() {
+        _state.update { it.copy(onboarding = onboardingMachine.skipCamera(it.onboarding)) }
+    }
+
+    fun advanceOnboarding() {
+        _state.update { it.copy(onboarding = onboardingMachine.next(it.onboarding)) }
+    }
+
+    /**
+     * Completes the guide and persists the choice. When [startCaptionsAfter] is true (the final
+     * Start CTA) the caption session begins immediately; otherwise the user lands on the welcome
+     * surface, which keeps the prominent microphone recovery card while permission is missing.
+     */
+    fun finishOnboarding(startCaptionsAfter: Boolean) {
+        onboardingStore?.markCompleted()
+        _state.update { it.copy(onboarding = onboardingMachine.finish(it.onboarding)) }
+        if (startCaptionsAfter) {
+            startCaptions(LaunchActivity::requestMicrophonePermission)
         }
     }
 

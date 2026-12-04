@@ -45,6 +45,19 @@
     <string name="perm_camera_granted">Camera Face Anchor Ready</string>
     <string name="perm_camera_optional_hint">Camera off? Gaze-Pin WorldAnchor &amp; Radial Seat Map are always ready.</string>
 
+    <!-- T09 First-launch three-step guide -->
+    <string name="onboarding_step_indicator">Step %1$d of 3</string>
+    <string name="onboarding_mic_title">Enable the microphone</string>
+    <string name="onboarding_mic_body">Live captions start from real microphone speech. You can choose on-device offline processing or your own Mac/LAN daemon later in Speech and translation.</string>
+    <string name="onboarding_camera_title">Camera for speaker placement (optional)</string>
+    <string name="onboarding_camera_body">The camera tracks faces so each bilingual card sits below the person speaking. Video stays on the headset. Skip it to use Gaze Pin, Radial Seat Map or the bottom HUD.</string>
+    <string name="onboarding_ready_title">Ready to capture</string>
+    <string name="onboarding_ready_body">Press Start captions and speak naturally. Use Caption position to switch face tracking, gaze pin, seats or bottom follow at any time.</string>
+    <string name="onboarding_skip_camera">Skip camera</string>
+    <string name="onboarding_next">Next</string>
+    <string name="onboarding_explore">Explore first</string>
+    <string name="onboarding_recovery_title">Microphone permission is off</string>
+
     <!-- Multi-Mode 3D Spatial MR Anchoring -->
     <string name="spatial_mr_title">Live captions</string>
     <string name="anchor_mode_face">Face Track</string>

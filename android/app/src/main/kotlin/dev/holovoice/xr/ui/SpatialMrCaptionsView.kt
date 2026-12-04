@@ -92,12 +92,13 @@ fun SpatialMrCaptionsView(
     onCapture: () -> Unit,
     onOpenProviders: () -> Unit,
     onRefreshModels: () -> Unit,
+    onOpenAppSettings: () -> Unit,
     isFullStage: Boolean = false,
 ) {
     val haptics = rememberHoloVoiceHaptics()
     if (state.headlineCaption == null) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CaptionWelcome(state, onCapture, onOpenProviders, onRefreshModels, isFullStage)
+            CaptionWelcome(state, onCapture, onOpenProviders, onRefreshModels, isFullStage, onOpenAppSettings)
         }
         return
     }
@@ -355,6 +356,7 @@ private fun CaptionWelcome(
     onOpenProviders: () -> Unit,
     onRefreshModels: () -> Unit,
     isFullStage: Boolean,
+    onOpenAppSettings: () -> Unit,
 ) {
     val offline = state.activeComputeTier == ComputeTier.ON_DEVICE_OFFLINE
     val missing = offline && !state.modelStatus.ready && !state.loadingModels
@@ -403,6 +405,32 @@ private fun CaptionWelcome(
             detail, style = HoloVoiceTokens.TranslationBody, color = HoloVoiceTokens.TextSecondary,
             textAlign = TextAlign.Center, maxLines = 4,
         )
+        // T09: prominent recovery card when microphone permission is missing/denied (the main
+        // CTA below still retries the runtime request; this card routes to system settings).
+        val micRecovery = !state.micPermissionGranted &&
+            state.activeComputeTier != ComputeTier.PHONE_COMPANION
+        if (micRecovery) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(HoloVoiceTokens.ChipCorner))
+                    .background(HoloVoiceTokens.DangerRoseContainer)
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.onboarding_recovery_title),
+                    style = HoloVoiceTokens.NameplateLabel,
+                    color = HoloVoiceTokens.DangerRose,
+                )
+                Text(
+                    text = stringResource(R.string.perm_access_disabled_hint),
+                    style = HoloVoiceTokens.MetadataLabel,
+                    color = HoloVoiceTokens.TextSecondary,
+                )
+                CaptionButton(R.string.perm_system_settings, onOpenAppSettings)
+            }
+        }
         if (active) MicLevel(state.micRmsLevel)
         Spacer(Modifier.height(4.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
