@@ -7,8 +7,11 @@ import android.net.Uri
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import dev.holovoice.xr.asr.OnDeviceSpeechEngine
+import dev.holovoice.xr.audio.AudioFocusGate
 import dev.holovoice.xr.audio.HeadsetMicrophone
 import dev.holovoice.xr.audio.HoloVoiceAudioService
+import dev.holovoice.xr.audio.MicCoexistenceEvent
+import dev.holovoice.xr.audio.MicCoexistenceMachine
 import dev.holovoice.xr.audio.PcmAudioStreamer
 import dev.holovoice.xr.audio.PcmReplayRingBuffer
 import dev.holovoice.xr.diarize.SpeakerClusteringEngine
@@ -105,6 +108,9 @@ class HoloVoiceController(
     private enum class MicrophoneAction { CAPTIONS, ENROLLMENT }
     private var pendingMicAction: MicrophoneAction? = null
     private val headsetMicrophone = HeadsetMicrophone()
+    // T14 mic occupancy/focus/preemption state machine + Android audio-focus gate.
+    private val micCoexistence = MicCoexistenceMachine()
+    private val audioFocusGate = AudioFocusGate()
     @Volatile private var enrollmentGeneration = 0L
     @Volatile private var daemonConnected = false
     @Volatile private var sessionGeneration = 0L
@@ -809,6 +815,30 @@ class HoloVoiceController(
                     },
                     onError = ::failed,
                 )
+                // T14: publish occupancy and request audio focus so preemption/recovery reaches
+                // the mic capsule and the pure coexistence state machine.
+                micCoexistence.reduce(
+                    MicCoexistenceEvent.CaptureStarted(
+                        enrollmentOnly = capture.enrollmentOnly,
+                        sourceModeWire = cur.providerConfig.audioSourceMode.wireId,
+                    ),
+                )
+                pushMicStatus()
+                audioFocusGate.request(
+                    context = ctx,
+                    onLossTransient = {
+                        micCoexistence.reduce(MicCoexistenceEvent.FocusLossTransient)
+                        pushMicStatus()
+                    },
+                    onLoss = {
+                        micCoexistence.reduce(MicCoexistenceEvent.FocusLoss)
+                        pushMicStatus()
+                    },
+                    onGain = {
+                        micCoexistence.reduce(MicCoexistenceEvent.FocusRegained)
+                        pushMicStatus()
+                    },
+                )
             }
         }
     }
@@ -817,8 +847,18 @@ class HoloVoiceController(
     private fun stopAudioCapture(enrollmentOnly: Boolean = false) {
         if (!headsetMicrophone.release(enrollmentOnly)) return
         audioStreamer.stop()
-        appContext?.let { HoloVoiceAudioService.stop(it) }
+        appContext?.let {
+            HoloVoiceAudioService.stop(it)
+            audioFocusGate.abandon(it)
+        }
+        micCoexistence.reduce(MicCoexistenceEvent.CaptureStopped)
+        pushMicStatus()
         if (_state.value.micStreaming) _state.update { machine.setMicStreaming(it, false) }
+    }
+
+    private fun pushMicStatus() {
+        val status = micCoexistence.status
+        _state.update { it.copy(micStatus = status) }
     }
 
     private fun handleAudioChunk(chunk: PcmAudioStreamer.AudioChunk, enrollmentOnly: Boolean, generation: Long) {

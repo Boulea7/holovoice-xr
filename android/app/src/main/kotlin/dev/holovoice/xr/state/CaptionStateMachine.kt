@@ -1,5 +1,6 @@
 package dev.holovoice.xr.state
 
+import dev.holovoice.xr.audio.MicStatus
 import dev.holovoice.xr.diarize.SpeakerClusteringEngine
 import dev.holovoice.xr.export.TranscriptFormatter
 import dev.holovoice.xr.export.ExportSaveState
@@ -68,6 +69,8 @@ data class HoloVoiceUiState(
     val loadingModels: Boolean = false,
     val micStreaming: Boolean = false,
     val micRmsLevel: Float = 0f,
+    // T14 microphone occupancy/focus/coexistence status for the main-chrome mic capsule.
+    val micStatus: MicStatus = MicStatus(),
     // Galgame / Visual Novel MR state
     val galgameBacklogOpen: Boolean = false,
     // Feishu Calm Live-Captions & Transcript Drawer state

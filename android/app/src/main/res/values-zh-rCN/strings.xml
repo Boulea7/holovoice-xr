@@ -237,6 +237,17 @@
     <string name="companion_qr_code_failed">未能获取二维码一次性配对码。请以「语音与翻译」中的六位配对码为主要配对方式。</string>
     <string name="companion_qr_no_lan">未找到可达的局域网地址。请在「语音与翻译」填写守护地址并输入六位配对码。</string>
     <string name="companion_enter_code">输入六位配对码</string>
+
+    <!-- T14 麦克风常驻状态胶囊与共存详情 -->
+    <string name="mic_capsule_title">麦克风状态</string>
+    <string name="mic_capsule_status">占用状态</string>
+    <string name="mic_capsule_source">输入源</string>
+    <string name="mic_capsule_idle">麦克风未开启</string>
+    <string name="mic_capsule_live">麦克风收音中</string>
+    <string name="mic_capsule_enrolling">声纹录入中</string>
+    <string name="mic_capsule_preempted">麦克风被占用</string>
+    <string name="mic_capsule_no_monitor">HoloVoice 仅采集语音用于字幕，绝不会把麦克风声音从头显扬声器播放，因此不会监听或回放你自己的声音。</string>
+    <string name="mic_capsule_sound_settings">系统声音设置</string>
     <string name="caption_direction_left">左侧</string>
     <string name="caption_direction_right">右侧</string>
     <string name="caption_direction_front">前方</string>

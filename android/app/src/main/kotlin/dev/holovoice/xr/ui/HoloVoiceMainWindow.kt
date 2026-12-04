@@ -32,6 +32,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +74,8 @@ fun HoloVoiceMainWindow(
 
     val context = LocalContext.current
     val uiScope = rememberCoroutineScope()
+    // T14 microphone status capsule details overlay.
+    var micDetailsOpen by remember { mutableStateOf(false) }
     val onCapture = {
         if (state.sessionRequested || state.micStreaming) controller.stopSession()
         else controller.startCaptions(LaunchActivity::requestMicrophonePermission)
@@ -90,6 +94,7 @@ fun HoloVoiceMainWindow(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(stringResource(R.string.app_name), modifier = Modifier.weight(1f),
                                 style = HoloVoiceTokens.TitleSpatial, color = HoloVoiceTokens.TextPrimary)
+                            MicStatusCapsule(state = state, onClick = { micDetailsOpen = true })
                             OptionsControl(state, controller)
                         }
                     }
@@ -117,6 +122,7 @@ fun HoloVoiceMainWindow(
                                     )) { Text(stringResource(label), style = HoloVoiceTokens.NameplateLabel, maxLines = 1) }
                             }
                         }
+                        MicStatusCapsule(state = state, onClick = { micDetailsOpen = true })
                         if (!compact) OptionsControl(state, controller)
                     }
                 }
@@ -245,6 +251,18 @@ fun HoloVoiceMainWindow(
                     controller.openProviderModal()
                 },
                 onClose = spatial::closeCompanionModal,
+            )
+        }
+
+        // T14 microphone status capsule details (occupancy, level, routing entry, no-monitor note).
+        AnimatedVisibility(
+            visible = micDetailsOpen,
+            enter = modalEnter,
+            exit = modalExit,
+        ) {
+            MicStatusDetailsOverlay(
+                state = state,
+                onClose = { micDetailsOpen = false },
             )
         }
 

@@ -237,6 +237,17 @@
     <string name="companion_qr_code_failed">The one-time QR code could not be requested. Enter the six-digit pairing code in Speech and translation as the main path.</string>
     <string name="companion_qr_no_lan">No reachable LAN address was found. Enter the daemon address and the six-digit pairing code in Speech and translation.</string>
     <string name="companion_enter_code">Enter 6-digit pairing code</string>
+
+    <!-- T14 Microphone persistent status capsule and coexistence details -->
+    <string name="mic_capsule_title">Microphone status</string>
+    <string name="mic_capsule_status">Occupancy</string>
+    <string name="mic_capsule_source">Input source</string>
+    <string name="mic_capsule_idle">Mic off</string>
+    <string name="mic_capsule_live">Mic live</string>
+    <string name="mic_capsule_enrolling">Voice enrollment</string>
+    <string name="mic_capsule_preempted">Mic interrupted</string>
+    <string name="mic_capsule_no_monitor">HoloVoice captures speech only for captions and never plays the microphone through the headset speakers, so your own voice is not monitored or replayed.</string>
+    <string name="mic_capsule_sound_settings">System sound settings</string>
     <string name="caption_direction_left">On your left</string>
     <string name="caption_direction_right">On your right</string>
     <string name="caption_direction_front">In front of you</string>
