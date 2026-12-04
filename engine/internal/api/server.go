@@ -85,6 +85,45 @@ type Server struct {
 	trMu        sync.Mutex
 	trByUtt     map[string]*translateTrack
 	connCounter atomic.Uint64
+
+	// wsTiming bounds WebSocket liveness and writes so half-open peers (WiFi
+	// switches, headset sleep) cannot pin reader goroutines or hub subscriptions.
+	wsTiming wsTiming
+}
+
+// wsTiming configures WebSocket read deadlines, server-initiated pings, and write timeouts.
+// Package-level defaults are production values; tests construct a Server and shorten them.
+type wsTiming struct {
+	// readTimeout is the maximum gap between inbound frames. It is refreshed by
+	// every data frame and by Ping/Pong control frames.
+	readTimeout time.Duration
+	// pingInterval is how often the server sends a protocol Ping. Must be well
+	// below readTimeout so a healthy peer's Pong refreshes the deadline.
+	pingInterval time.Duration
+	// writeTimeout bounds every JSON/control write; a timed-out write corrupts
+	// the connection and the writer goroutine exits.
+	writeTimeout time.Duration
+}
+
+func defaultWSTiming() wsTiming {
+	return wsTiming{
+		readTimeout:  90 * time.Second,
+		pingInterval: 30 * time.Second,
+		writeTimeout: 10 * time.Second,
+	}
+}
+
+func (t wsTiming) withDefaults() wsTiming {
+	if t.readTimeout <= 0 {
+		t.readTimeout = defaultWSTiming().readTimeout
+	}
+	if t.pingInterval <= 0 {
+		t.pingInterval = defaultWSTiming().pingInterval
+	}
+	if t.writeTimeout <= 0 {
+		t.writeTimeout = defaultWSTiming().writeTimeout
+	}
+	return t
 }
 
 // NewServer constructs a production HoloVoice Server (defaulting to real "local" provider with ZERO demo speakers).
@@ -195,6 +234,7 @@ func NewServer(opts Options) *Server {
 		mdnsInstance:    opts.MDNSInstance,
 		factory:         opts.Factory,
 		trByUtt:         make(map[string]*translateTrack),
+		wsTiming:        defaultWSTiming(),
 		upgrader: websocket.Upgrader{
 			ReadBufferSize:  8192,
 			WriteBufferSize: 8192,
@@ -1153,30 +1193,61 @@ func (s *Server) serveWS(w http.ResponseWriter, r *http.Request, defaultSourceRo
 		meta.channelHint = "right"
 	}
 
+	timing := s.wsTiming.withDefaults()
+
 	subCh, unsub := s.hub.Subscribe(128)
 	defer unsub()
 
 	directCh := make(chan hub.Event, 32)
-	doneCh := make(chan struct{})
+	writerDone := make(chan struct{})
 
+	// Liveness deadline: a half-open peer (WiFi switch, headset sleep, NAT timeout)
+	// never sends another frame, so ReadMessage must time out instead of blocking forever.
+	_ = conn.SetReadDeadline(time.Now().Add(timing.readTimeout))
+	conn.SetPongHandler(func(string) error {
+		return conn.SetReadDeadline(time.Now().Add(timing.readTimeout))
+	})
+	// Clients (OkHttp/Web) also send protocol Pings; answer with Pong and treat the
+	// control frame as liveness proof so the read deadline is refreshed.
+	conn.SetPingHandler(func(appData string) error {
+		_ = conn.SetReadDeadline(time.Now().Add(timing.readTimeout))
+		return conn.WriteControl(websocket.PongMessage, []byte(appData), time.Now().Add(timing.writeTimeout))
+	})
+
+	// Single writer goroutine owns every conn write (JSON frames and server Pings).
 	go func() {
-		defer close(doneCh)
-		if err := conn.WriteJSON(s.hub.SnapshotEvent()); err != nil {
+		defer close(writerDone)
+		pingTicker := time.NewTicker(timing.pingInterval)
+		defer pingTicker.Stop()
+
+		writeJSON := func(ev hub.Event) bool {
+			_ = conn.SetWriteDeadline(time.Now().Add(timing.writeTimeout))
+			if err := conn.WriteJSON(ev); err != nil {
+				return false
+			}
+			return true
+		}
+
+		if !writeJSON(s.hub.SnapshotEvent()) {
 			return
 		}
 		for {
 			select {
+			case <-pingTicker.C:
+				// WriteControl is safe concurrently with the reader's PingHandler Pong writes.
+				if err := conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(timing.writeTimeout)); err != nil {
+					return
+				}
 			case ev := <-directCh:
-				if err := conn.WriteJSON(ev); err != nil {
+				if !writeJSON(ev) {
 					return
 				}
 			case ev, open := <-subCh:
-				if !open {
+				if !open || !writeJSON(ev) {
 					return
 				}
-				if err := conn.WriteJSON(ev); err != nil {
-					return
-				}
+			case <-r.Context().Done():
+				return
 			}
 		}
 	}()
@@ -1184,16 +1255,19 @@ func (s *Server) serveWS(w http.ResponseWriter, r *http.Request, defaultSourceRo
 	sendDirect := func(ev hub.Event) {
 		select {
 		case directCh <- ev:
-		case <-doneCh:
+		case <-writerDone:
 		default:
+			// Writer stalled; drop the direct event rather than blocking the read loop.
 		}
 	}
 
 	for {
 		msgType, data, err := conn.ReadMessage()
 		if err != nil {
-			return
+			break
 		}
+		// Any inbound data frame proves the peer is alive; refresh the liveness deadline.
+		_ = conn.SetReadDeadline(time.Now().Add(timing.readTimeout))
 		switch msgType {
 		case websocket.BinaryMessage:
 			s.ingestWSBinary(r.Context(), meta, data)
@@ -1201,6 +1275,12 @@ func (s *Server) serveWS(w http.ResponseWriter, r *http.Request, defaultSourceRo
 			s.handleWSControlMessage(r.Context(), meta, data, sendDirect)
 		}
 	}
+
+	// Deterministic teardown: unregister the hub subscription, close the socket to
+	// unblock the writer's in-flight write, and wait for the writer goroutine to exit.
+	unsub()
+	_ = conn.Close()
+	<-writerDone
 }
 
 func (s *Server) ingestWSBinary(ctx context.Context, meta *wsSessionMeta, data []byte) {
