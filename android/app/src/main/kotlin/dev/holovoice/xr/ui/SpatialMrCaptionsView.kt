@@ -259,9 +259,10 @@ fun SpatialMrCaptionsView(
         ) {
             if (interlocutors.isNotEmpty()) {
                 val sortedVisible = inFovSpeakers.sortedBy { state.projections[it.id]?.relativeAzimuthDeg ?: 0f }
-                // T01: each anchored card owns its speaker's recent finalized turns as an on-card backlog.
-                val cardHistoryBySpeaker = StageCardPresentation.selectCards(state)
-                    .associate { it.speakerId to it.history }
+                // T01/T02: one rich galgame card per active interlocutor (cap 4), each carrying
+                // its live bilingual line and its own recent-turn backlog.
+                val stageCards = StageCardPresentation.selectCards(state)
+                val cardHistoryBySpeaker = stageCards.associate { it.speakerId to it.history }
                 val card: @Composable (SpeakerProfile, Modifier) -> Unit = { speaker, placement ->
                     SpeakerAnchorCaptionCard(
                         speaker = speaker,
@@ -276,14 +277,19 @@ fun SpatialMrCaptionsView(
                     )
                 }
                 if (isFullStage && anchoringMode != AnchoringMode.PERIPHERAL_HUD) {
-                    // Show the current speaker near their projected position without stacking cards over other faces.
-                    sortedVisible.maxByOrNull { it.lastSpokeMs }?.let { speaker ->
-                        val projection = state.projections[speaker.id]
+                    // T02: every in-FoV mapped speaker gets a card anchored near their projected
+                    // face/seat position; off-FoV speakers are handled by the edge chevrons below.
+                    stageCards.forEach { stageCard ->
+                        val visibility = state.projections[stageCard.speakerId]?.visibility ?: FovVisibility.IN_FOV
+                        if (visibility != FovVisibility.IN_FOV) return@forEach
+                        val speaker = state.speakers.firstOrNull { it.id == stageCard.speakerId }
+                            ?: return@forEach
+                        val projection = state.projections[stageCard.speakerId]
                         val alignment = BiasAbsoluteAlignment(
-                            (projection?.normalizedX ?: 0.5f) * 2 - 1,
-                            (projection?.normalizedY ?: 0.6f) * 2 - 1,
+                            ((projection?.normalizedX ?: 0.5f) * 2 - 1).coerceIn(-1f, 1f),
+                            ((projection?.normalizedY ?: 0.6f) * 2 - 1).coerceIn(-1f, 1f),
                         )
-                        card(speaker, Modifier.align(alignment).widthIn(max = 420.dp))
+                        card(speaker, Modifier.align(alignment).widthIn(max = 400.dp))
                     }
                 } else {
                     val alignment = if (anchoringMode == AnchoringMode.PERIPHERAL_HUD) Alignment.BottomCenter else Alignment.Center

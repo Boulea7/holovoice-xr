@@ -282,9 +282,66 @@ class LipMotionVadCorrelator(
 
     @Synchronized
     fun resolveLockedFaceTrack(speakerId: String, nowMs: Long = System.currentTimeMillis()): String? {
+        val (bestTrack, bestScore) = bestTrackForSpeaker(speakerId)
+        if (bestTrack != null && bestScore >= lockThreshold) {
+            speakerLocks[speakerId] = TrackLock(bestTrack, bestScore, nowMs)
+            return bestTrack
+        }
+        return speakerLocks[speakerId]?.faceTrackId
+    }
+
+    /**
+     * T02 — resolves face-track locks for EVERY active speaker in one camera frame with
+     * mutual exclusion: a single face track can only be assigned to one speaker and vice versa.
+     * Candidate (speaker, track) correlations are assigned greedily highest-score-first;
+     * speakers without a fresh strong match keep their previous stable lock when its track is
+     * still free. Returns speakerId -> faceTrackId for the mappings that should drive cards.
+     */
+    @Synchronized
+    fun resolveAllLockedFaceTracks(
+        speakerIds: Collection<String>,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Map<String, String> {
+        data class Candidate(val speakerId: String, val faceTrackId: String, val score: Float)
+
+        val candidates = ArrayList<Candidate>()
+        val stableFallback = LinkedHashMap<String, String>()
+        for (speakerId in speakerIds.distinct()) {
+            val (bestTrack, bestScore) = bestTrackForSpeaker(speakerId)
+            if (bestTrack != null && bestScore >= lockThreshold) {
+                candidates.add(Candidate(speakerId, bestTrack, bestScore))
+            } else {
+                speakerLocks[speakerId]?.faceTrackId?.let { stableFallback[speakerId] = it }
+            }
+        }
+
+        val assignedSpeakers = HashSet<String>()
+        val assignedTracks = HashSet<String>()
+        val result = LinkedHashMap<String, String>()
+        candidates.sortedByDescending { it.score }.forEach { candidate ->
+            if (candidate.speakerId !in assignedSpeakers && candidate.faceTrackId !in assignedTracks) {
+                assignedSpeakers.add(candidate.speakerId)
+                assignedTracks.add(candidate.faceTrackId)
+                result[candidate.speakerId] = candidate.faceTrackId
+                speakerLocks[candidate.speakerId] = TrackLock(candidate.faceTrackId, candidate.score, nowMs)
+            }
+        }
+        // Keep previously locked speakers stable when they lost the greedy assignment only because
+        // their best face was taken by a stronger match; never reuse an already assigned track.
+        for ((speakerId, trackId) in stableFallback) {
+            if (speakerId !in result && trackId !in assignedTracks && trackId !in result.values) {
+                result[speakerId] = trackId
+                assignedTracks.add(trackId)
+            }
+        }
+        return result
+    }
+
+    private fun bestTrackForSpeaker(speakerId: String): Pair<String?, Float> {
         val speakerVad = vadSeries.filter { it.speakerId == speakerId }
         if (speakerVad.size < 3) {
-            return speakerLocks[speakerId]?.faceTrackId
+            val lock = speakerLocks[speakerId]
+            return if (lock != null) lock.faceTrackId to lock.score else null to -1f
         }
         var bestTrack: String? = null
         var bestScore = -1f
@@ -296,11 +353,7 @@ class LipMotionVadCorrelator(
                 bestTrack = trackId
             }
         }
-        if (bestTrack != null && bestScore >= lockThreshold) {
-            speakerLocks[speakerId] = TrackLock(bestTrack, bestScore, nowMs)
-            return bestTrack
-        }
-        return speakerLocks[speakerId]?.faceTrackId
+        return bestTrack to bestScore
     }
 
     private fun temporalCorrelation(vad: List<VadSample>, jaw: ArrayDeque<EnergySample>): Float {
