@@ -60,7 +60,7 @@ numbers, private addresses, or personal data in the PR body or comments.
 
 <!-- Current light Cloud Crystal UI only; label rehearsed data explicitly. -->
 
--
+- [ ] Screenshots / recordings attached or linked (current light Cloud Crystal UI; rehearsed/drill data labeled as such, no device serials or private evidence paths).
 
 ## Checklist
 
