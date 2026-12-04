@@ -208,3 +208,87 @@ cd android
 ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon
 zipalign -c -P 16 4 app/build/outputs/apk/debug/app-debug.apk
 ```
+
+---
+
+## 9. In-App Model Supply (T23): Download, Resume, Checksum, Extract, Setup Screen
+
+The ADB script above remains the advanced path. T23 adds a fully in-app, GMS-free supply
+chain inside the `models` package so ordinary store users can install the offline pack without
+a computer:
+
+| Component | File | Responsibility |
+| --- | --- | --- |
+| Manifest | [`android/app/src/main/kotlin/dev/holovoice/xr/models/ModelCatalog.kt`](../android/app/src/main/kotlin/dev/holovoice/xr/models/ModelCatalog.kt) | Five artifacts with verified URLs, exact sizes and SHA-256; configurable mirror base / per-artifact URL overrides (`ModelSourceConfig`) |
+| HTTP | [`.../models/ModelHttpTransport.kt`](../android/app/src/main/kotlin/dev/holovoice/xr/models/ModelHttpTransport.kt) | `ModelHttpTransport` interface + OkHttp production implementation; Range resume |
+| Checksums | [`.../models/ModelChecksums.kt`](../android/app/src/main/kotlin/dev/holovoice/xr/models/ModelChecksums.kt) | Streaming SHA-256 and size verification |
+| BZip2 | [`.../models/BZip2InputStream.kt`](../android/app/src/main/kotlin/dev/holovoice/xr/models/BZip2InputStream.kt) | Dependency-free pure-Kotlin bzip2 decoder (canonical Huffman + inverse MTF + inverse BWT + RLE2); validated byte-identical against system `bzip2 -dc` on the real X-ASR archive (170,291,200 bytes, 0 differing bytes) |
+| Tar | [`.../models/TarArchiveExtractor.kt`](../android/app/src/main/kotlin/dev/holovoice/xr/models/TarArchiveExtractor.kt) | Streaming USTAR/GNU-longname/PAX-skip extraction with path-traversal rejection |
+| State machine | [`.../models/ModelSetupRunner.kt`](../android/app/src/main/kotlin/dev/holovoice/xr/models/ModelSetupRunner.kt) | Installed-check → Range-resume download to `.downloads/*.part` → SHA-256 → atomic rename → loose move or `tar.bz2` extract + top-dir move into the models root → required-entry validation; cancellation and stable error ids (`network`/`checksum`/`extract`/`install_incomplete`) |
+| Controller | [`.../models/ModelSetupController.kt`](../android/app/src/main/kotlin/dev/holovoice/xr/models/ModelSetupController.kt) | `StateFlow<ModelSetupUiState>`, license acceptance persisted in `SharedPreferences`, per-artifact retry / retry-all / cancel / refresh |
+| UI | [`.../models/ModelSetupScreen.kt`](../android/app/src/main/kotlin/dev/holovoice/xr/models/ModelSetupScreen.kt) | Public self-contained `ModelSetupScreen(modifier, controller, onClose)` Composable (simplest call `ModelSetupScreen(onClose = ...)`) plus state-driven `ModelSetupScreenContent`; bilingual copy in [`ModelSetupStrings.kt`](../android/app/src/main/kotlin/dev/holovoice/xr/models/ModelSetupStrings.kt) (zh/en via the same locale switch as `RuntimeStrings`) |
+
+Install destination is the canonical registry directory `context.getExternalFilesDir(null)/models`
+(the first candidate in `OfflineModelRegistry.candidateModelDirs`), i.e.
+`/sdcard/Android/data/dev.holovoice.xr/files/models`; after install
+`OfflineModelRegistry.inspectDir(modelsRoot).status.ready` is true and the existing engine
+initialization picks the pack up unchanged.
+
+### 9.1 Verified Manifest Digests (2026-12-04)
+
+The same values are embedded in `ModelCatalog.kt` and emitted by
+`./scripts/push-offline-models.sh --print-manifest` (JSON lines); the script also verifies
+size + SHA-256 after download unless `--no-verify` is passed.
+
+| Artifact | Bytes | SHA-256 (downloaded artifact) |
+| --- | ---: | --- |
+| `ten-vad.onnx` | 332,211 | `718cb7eef47e3cf5ddbe7e967a7503f46b8b469c0706872f494dfa921b486206` |
+| `silero_vad_v5.onnx` | 2,313,101 | `6b99cbfd39246b6706f98ec13c7c50c6b299181f2474fa05cbc8046acc274396` |
+| `3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx` | 28,281,165 | `53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b` |
+| `sherpa-onnx-x-asr-...-2026-06-05.tar.bz2` | 133,895,136 | `fa5f63d618e5a01526e275a358bb7772e403f84808a4769fba52cffd8160bf74` |
+| `sherpa-onnx-sense-voice-...-2025-09-09.tar.bz2` | 165,783,878 | `7305f7905bfcf77fa0b39388a313f3da35c68d971661a65475b56fb2162c8e63` |
+
+Extracted model-file digests (for future per-file verification) are recorded in the T23
+implementation notes and were used to validate the pure-Kotlin extractor against the real
+archives. Model hosting for the store build (mirror URL / checksum policy) remains a
+user-confirmed item (backlog section 五.7); `ModelSourceConfig` makes the source switchable
+without code changes to the state machine.
+
+### 9.2 Tests and Verification Boundary
+
+- JVM unit tests (`android/app/src/test/kotlin/dev/holovoice/xr/models/`): catalog/manifest
+  consistency with `OfflineModelRegistry` paths and digests; SHA-256 vectors; pure-Kotlin
+  bzip2 decode of an embedded fixture; tar extraction byte-exactness; path-traversal rejection;
+  registry-ready integration from the real layout; runner mock-HTTP coverage of happy path,
+  checksum failure, Range resume, server-ignored-Range restart, HTTP/network failure,
+  cancellation, archive install and installed-skip.
+- The pure-Kotlin bzip2 decoder was additionally validated out-of-band against both real
+  production archives via a standalone JVM harness: decompressed output is byte-identical to
+  system `bzip2 -dc` for the X-ASR tar (full 170,291,200 bytes; compressed read 133,895,136)
+  and the SenseVoice tar (full 243,988,480 bytes; compressed read 165,783,878), 0 differing
+  bytes in each comparison.
+- **模拟器/真机待验**: a fresh-install emulator/headset run of `ModelSetupScreen`
+  (download → verify → extract → ready banner → engine load) and screenshots are the device
+  acceptance for T23; end-to-end on-device inference regression stays with T06.
+- Partition A (T09 first-run guide, T10 settings) hosts `ModelSetupScreen`; the wiring
+  contract is `docs/iterate/contracts/C-T23.md`.
+
+### 9.3 Optional Translation Model: Same Discipline, Separate Runtime Path
+
+T23's "offline translation model follows the same flow" clause is served by the existing
+C-owned advanced script [`scripts/spacepro-offline-translator.py`](../scripts/spacepro-offline-translator.py)
+(already tracked from the headset-local translation work): it pins SHA-256 for the
+`HY-MT1.5-1.8B-Q4_K_M.gguf` weights, the `llama.cpp b12939` android-arm64 runtime archive
+and the device `SHA256SUMS` manifest; downloads to a temp file with digest verification and
+atomic replace; gates setup on `--accept-model-license` (Tencent license + region
+eligibility); and installs/operates `llama-server` at `127.0.0.1:8080` under
+`/data/local/tmp/holovoice-offline-mt-b12939` via `setup/start/status/stop`.
+
+This path stays separate from the in-app `ModelSetupScreen` because the translation runtime
+is an executable plus native libraries that must be deployed outside the app sandbox (ADB to
+`/data/local/tmp`; Android blocks exec from external storage). The five artifacts in
+`ModelCatalog` are the in-process sherpa pack loaded from `getExternalFilesDir(null)/models`.
+Packaging llama.cpp as APK-native libraries would be an E/build change; the catalog/runner
+framework accepts additional `ModelArtifactSpec` entries without state-machine changes.
+`py_compile` and `--help` pass for the translator script; its device setup/start is part of
+the T06 real-device acceptance.
