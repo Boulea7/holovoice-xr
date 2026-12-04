@@ -29,19 +29,27 @@ The headset can also send speech to a paired Mac or a configured cloud recognize
 
 ---
 
-## Previous release capture / v0.2.0 实机画面
+## Visuals / 界面与素材
+
+The current interface uses the light Cloud Crystal language: white-glass surfaces, a dark primary button and restrained rims. The start screen below is the current light-theme Captions tab (empty state); the phone companion is the qualified 390 px light pairing page.
+
+当前界面采用浅色 Cloud Crystal 视觉语言：白玻璃表面、深色主钮与克制描边。下图为当前浅色主题「字幕」起点屏空态；手机伴侣为已隔离验收的 390px 浅色配对页。
 
 <p align="center">
-  <img src="./docs/media/holovoice-xr-preview.webp" alt="HoloVoice v0.2.0 showing the idle offline speech engine and phone settings" width="100%" />
+  <img src="./docs/media/caption-controls-headset.png" alt="HoloVoice XR current light Cloud Crystal start screen with the Start captions button" width="100%" />
 </p>
 
-> **v0.2.0 settings and idle headset capture** — Watch the full `1920×1080 @ 30fps` showcase video (`holovoice-xr-showcase.mp4`) and download prebuilt APKs, cross-platform `holovoice-daemon` binaries, and Vibe Lab banners in [**GitHub Release `v0.2.0`**](https://github.com/Boulea7/holovoice-xr/releases/tag/v0.2.0).
-
-| On-Device Offline Cloud Crystal HUD (`端侧 ARM64 离线引擎就绪`) | Phone microphone settings (`手机伴侣麦`) |
+| Current light start screen (`实时字幕 / Start captions`) | Phone companion pairing (`手机麦克风`, 390 px) |
 | :---: | :---: |
-| ![HoloVoice XR On-Device Offline Cloud Crystal HUD](./docs/media/holovoice-xr-poster.png) | ![HoloVoice XR Phone Companion Modal](./docs/media/holovoice-xr-qr-poster.png) |
+| ![HoloVoice XR light start screen](./docs/media/caption-controls-headset.png) | ![HoloVoice XR light phone companion pairing page](./docs/media/phone-companion-pairing.png) |
 
-*All on-headset showcase captures are privacy-scrubbed for public release (pairing QR, temporary LAN IP, and 6-digit pairing code blurred).*
+The store detail set — six `2560×1440` images covering pairing, multi-speaker anchoring, bilingual galgame dialogue, export, offline readiness and settings, plus the four category shots — is specified in [`store/ASSET_MANIFEST.md`](./store/ASSET_MANIFEST.md) with a dimension/count validator (`python3 store/validate_store.py --strict`). The final real-headset captures are produced in the T06 on-device acceptance window and are marked **真机待验 / device-pending** in the manifest; until then the slots stay `pending` and no staged mock is presented as a real capture.
+
+商店详情图组（6 张 2560×1440：配对、分人锚定、双语 galgame、导出、离线就绪、设置）与四类截图的规格、拍摄流程和尺寸/数量校验见 [`store/ASSET_MANIFEST.md`](./store/ASSET_MANIFEST.md)（`python3 store/validate_store.py --strict`）。最终真机画面在 T06 真机验收窗口拍摄，清单中标记为「真机待验」；在此之前槽位保持 `pending`，不以摆拍 mock 冒充真机证据。
+
+**Legacy v0.2.0 captures.** The earlier dark dense-panel captures (first-screen WebP preview, HUD poster, pairing-QR modal and the two Vibe Lab banners) are archived under [`docs/media/archive/`](./docs/media/archive/README.md) and [`android/assets/archive/`](./android/assets/archive/). The full `1920×1080 @ 30fps` showcase video (`holovoice-xr-showcase.mp4`), prebuilt APKs and daemon binaries remain attached to [**GitHub Release `v0.2.0`**](https://github.com/Boulea7/holovoice-xr/releases/tag/v0.2.0). All legacy captures were privacy-scrubbed (pairing QR, temporary LAN address and six-digit code blurred).
+
+**v0.2.0 历史画面。** 早期深色密集面板素材（首屏 WebP 预览、HUD 海报、配对 QR 弹窗与两张 Vibe Lab 横幅）已归档至 [`docs/media/archive/`](./docs/media/archive/README.md) 与 [`android/assets/archive/`](./android/assets/archive/)。完整 `1920×1080 @ 30fps` 展示视频、预编译 APK 与守护二进制仍附在 [**GitHub Release `v0.2.0`**](https://github.com/Boulea7/holovoice-xr/releases/tag/v0.2.0)。所有历史画面均已脱敏（配对 QR、临时局域网地址与六位码模糊）。
 
 ---
 
@@ -122,7 +130,7 @@ The top control switches between captions, dialogue and transcript. Options cont
 
 ### 4. Launcher artwork
 
-The native launcher uses the blue rings, three sound bars and white caption bubble first shipped in v0.1.0 and featured on the v0.2.0 release banner. Android builds the adaptive icon from the same three PICO layers. The WebSpatial client uses its original four-color sound bars for the browser tab and installed web app. [Original artwork](https://github.com/Boulea7/holovoice-xr/tree/499b48273fd64f465167aead9047a312deada113/android/app/src/main/res/drawable) · [Release banner](./android/assets/banner-square-1024x1024.png) · [Web icon](./web/public/favicon.svg)
+The native launcher uses the blue rings, three sound bars and white caption bubble first shipped in v0.1.0 and featured on the v0.2.0 release banner (the legacy dark composite is archived at [`android/assets/archive/banner-square-v0.2.0-dark-1024x1024.png`](./android/assets/archive/banner-square-v0.2.0-dark-1024x1024.png); a vector brand redo with denser icon densities is planned). Android builds the adaptive icon from the same three PICO layers. The WebSpatial client uses its original four-color sound bars for the browser tab and installed web app. [Original artwork](https://github.com/Boulea7/holovoice-xr/tree/499b48273fd64f465167aead9047a312deada113/android/app/src/main/res/drawable) · [Web icon](./web/public/favicon.svg)
 
 ---
 
@@ -138,6 +146,8 @@ The native launcher uses the blue rings, three sound bars and white caption bubb
 | [`docs/OFFLINE_MODELS_AND_LATENCY.md`](./docs/OFFLINE_MODELS_AND_LATENCY.md) | Verified model URLs, byte sizes, `SM8850P` RAM/thermal budgets, 4-tier latency table, `AudioSource.UNPROCESSED` fix & cranium-anchored anti-bounce math |
 | [`docs/PROTOCOL_AND_PROVIDERS.md`](./docs/PROTOCOL_AND_PROVIDERS.md) | Canonical `v0.2.0` REST/WS/SSE/NDJSON schema, Bearer pairing, mDNS TXT, Phone Companion, Deepgram/OpenAI/Doubao codecs & Translator API |
 | [`docs/CONTEST_SUBMISSION_KIT.md`](./docs/CONTEST_SUBMISSION_KIT.md) | PICO Vibe Lab & Space Program 2026 submission kit, `<3 min` real on-headset demo shotlist, rubric alignment & verified banner checklist |
+| [`docs/PRIVACY.md`](./docs/PRIVACY.md) | Bilingual privacy policy draft: data categories, microphone/camera/spatial permissions, on-device/LAN/cloud paths, voiceprint review & deletion, model licenses, export and cleanup |
+| [`store/`](./store/README.md) | Bilingual PICO store listing drafts (`listing.zh-CN.md` / `listing.en.md`), privacy hosting guide, and the T08 asset manifest with the 2560×1440 detail-image checklist and validator |
 | [`skills/holovoice/SKILL.md`](./skills/holovoice/SKILL.md) | Turnkey AI Agent Skill for 1-command model provisioning, APK build/install, Mac LAN offload, and troubleshooting |
 | [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) | Automated CI across Go (`-race` + cross-compile), Python `local_asr`, WebSpatial, Android APK + 16 KB ELF + `PXRC-R1001`, and Zero-Leak / Zero-Demo Audit |
 
@@ -247,7 +257,7 @@ cd web && npm ci && npm run dev   # http://127.0.0.1:5176
 # Or manage via pico-space-pro-kit super-CLI
 spacepro captions run --provider local
 spacepro captions speakers --json
-spacepro captions enroll --name "Me" --capture-mic --duration 3s
+spacepro captions enroll --name "Me" --capture-mic --duration-ms 3000
 spacepro offline tunnel --profile holovoice
 ```
 
@@ -268,6 +278,18 @@ make audit
 - **[`Boulea7/pico-space-pro-kit`](https://github.com/Boulea7/pico-space-pro-kit)** — `spacepro` Go Super-CLI & MCP server (`doctor`, `wireless`, `offline`, `xr`, `captions`, `mac audio-guard`), `tools/spatial-lint`, and PICO Space Pro `SM8850P` engineering guides.
 - **[`Boulea7/netsight-mr`](https://github.com/Boulea7/netsight-mr)** — Kiroshi / ctOS Spatial MR Network & Smart-Home CyberDeck for PICO Space Pro.
 - **[`Boulea7/gazedrop-xr`](https://github.com/Boulea7/gazedrop-xr)** — Eye-Lock Peer Discovery, X25519 Cyber-Sigil AirDrop & Agent Context Telepathy for PICO Space Pro.
+
+---
+
+## Privacy / 隐私政策
+
+HoloVoice XR is privacy-first by design: the default on-device tier processes audio, captions and 192-dim CAM++ voiceprints entirely on the headset; there is no account, no analytics or advertising SDK, and `android:allowBackup="false"`. Camera frames are used only for local face tracking and are never saved or uploaded. The optional Mac LAN daemon stores transcripts and voiceprints in the user's own SQLite database; cloud providers are contacted only when you configure your own keys.
+
+HoloVoice XR 以隐私优先为设计原则：默认端侧路径下，音频、字幕与 192 维 CAM++ 声纹全部在头显本地处理；无账号、无分析或广告 SDK，`android:allowBackup="false"`。相机帧仅用于本地人脸追踪，不保存、不上传。可选的 Mac 局域网守护把字幕与声纹保存在用户自己的 SQLite 数据库中；只有在你主动配置密钥时才会联系第三方云服务商。
+
+- Bilingual privacy policy (draft for operator review, placeholders to be finalized before store submission): [`docs/PRIVACY.md`](./docs/PRIVACY.md) · 中英双语隐私政策草案（占位符待运营主体定稿）
+- Bilingual PICO store field drafts and hosting guide: [`store/`](./store/README.md) · 中英商店字段草案与隐私政策托管说明
+- The hosted privacy URL (operator-published) will be linked here and in the store listings. / 隐私政策托管 URL 由运营主体发布后回填到本节与商店字段。
 
 ---
 
