@@ -48,6 +48,7 @@ fun OnboardingGuideOverlay(
     onOpenAppSettings: () -> Unit,
     onRefreshModels: () -> Unit,
     onOpenProviders: () -> Unit,
+    onOpenModelSetup: () -> Unit,
 ) {
     val guide = state.onboarding
     Box(
@@ -144,6 +145,7 @@ fun OnboardingGuideOverlay(
                     onExplore = onDismiss,
                     onRefreshModels = onRefreshModels,
                     onOpenProviders = onOpenProviders,
+                    onOpenModelSetup = onOpenModelSetup,
                 )
             }
         }
@@ -245,6 +247,7 @@ private fun ReadyStepContent(
     onExplore: () -> Unit,
     onRefreshModels: () -> Unit,
     onOpenProviders: () -> Unit,
+    onOpenModelSetup: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin)) {
         val offlineMissingModels = state.activeComputeTier == ComputeTier.ON_DEVICE_OFFLINE &&
@@ -253,8 +256,9 @@ private fun ReadyStepContent(
             StatusChip(text = stringResource(R.string.caption_loading_models),
                 container = HoloVoiceTokens.SelfSkyContainer, color = HoloVoiceTokens.SelfSky)
         } else if (offlineMissingModels) {
-            // T23 (partition C) will add the in-app ModelSetupScreen download entry here; until
-            // then the guide offers re-check and the speech-source/provider path (contract A-T09).
+            // Contract A-T09 / C-T23: the in-app ModelSetupScreen downloads, verifies and
+            // extracts the five offline artifacts on the headset; re-check and the provider
+            // path remain available for the adb-script / other-source fallbacks.
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -269,6 +273,12 @@ private fun ReadyStepContent(
                     color = HoloVoiceTokens.TextSecondary,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    CaptionButton(
+                        label = R.string.model_setup_download,
+                        onClick = onOpenModelSetup,
+                        primary = true,
+                        icon = R.drawable.ic_hv_spatial,
+                    )
                     CaptionButton(R.string.caption_recheck, onRefreshModels)
                     CaptionButton(R.string.action_providers, onOpenProviders)
                 }

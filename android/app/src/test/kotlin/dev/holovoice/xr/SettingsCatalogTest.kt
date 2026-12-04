@@ -2,6 +2,7 @@ package dev.holovoice.xr
 
 import dev.holovoice.xr.diarize.SpeakerClusteringEngine
 import dev.holovoice.xr.hooks.HoloVoiceOsHooks
+import dev.holovoice.xr.model.OnDeviceModelStatus
 import dev.holovoice.xr.state.CaptionStateMachine
 import dev.holovoice.xr.state.HoloVoiceUiState
 import dev.holovoice.xr.ui.HoloVoiceTokens
@@ -136,6 +137,22 @@ class SettingsCatalogTest {
     }
 
     @Test
+    fun sourceGroupOffersInAppModelSetupAndReflectsReadyState() {
+        // Contract A-T09 / C-T23: the source/backend group hosts the C-T23 ModelSetupScreen entry.
+        val missing = HoloVoiceUiState()
+        val modelRow = actionRows(SettingsSection.SOURCE_AUDIO, missing)
+            .single { it.id == "offline_models_setup" }
+        assertEquals(SettingsAction.OPEN_MODEL_SETUP, modelRow.action)
+        assertEquals(R.string.settings_offline_models_missing, modelRow.subtitleRes)
+        assertTrue(modelRow.titleRes != 0)
+
+        val ready = HoloVoiceUiState(modelStatus = OnDeviceModelStatus(ready = true))
+        val readyRow = actionRows(SettingsSection.SOURCE_AUDIO, ready)
+            .single { it.id == "offline_models_setup" }
+        assertEquals(R.string.settings_offline_models_ready, readyRow.subtitleRes)
+    }
+
+    @Test
     fun privacyFullPolicyEntryUsesHttpsRepositoryDocument() {
         // Contract A-T10: the in-sheet privacy panel opens the bilingual policy via an HTTPS URL
         // held in the hooks layer (the operator may swap it for the hosted store URL per D-T07).
@@ -143,5 +160,6 @@ class SettingsCatalogTest {
         assertTrue("privacy URL must be https: $url", url.startsWith("https://"))
         assertTrue("privacy URL must point at the bilingual PRIVACY.md: $url", url.contains("docs/PRIVACY.md"))
         assertTrue(R.string.settings_privacy_full_policy != 0)
+        assertTrue(R.string.model_setup_download != 0)
     }
 }

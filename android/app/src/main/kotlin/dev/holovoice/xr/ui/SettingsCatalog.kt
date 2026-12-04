@@ -35,6 +35,8 @@ enum class SettingsAction {
     OPEN_COMPANION,
     OPEN_DETACHED_WINDOW,
     OPEN_FULL_STAGE,
+    /** C-T23 / A-T09: full in-app ModelSetupScreen (download/verify/extract offline models). */
+    OPEN_MODEL_SETUP,
     REQUEST_CAMERA,
     OPEN_APP_SETTINGS,
     /** T17 recognition language + hotword/terminology panel (handled inside the settings sheet). */
@@ -88,6 +90,17 @@ object SettingsCatalog {
                 action = SettingsAction.OPEN_PROVIDERS,
                 subtitleRes = HoloVoiceTokens.tierLabelRes(state.activeComputeTier),
                 iconRes = R.drawable.ic_hv_settings,
+            ),
+            SettingsRow.ActionRow(
+                id = "offline_models_setup",
+                titleRes = R.string.settings_offline_models,
+                action = SettingsAction.OPEN_MODEL_SETUP,
+                subtitleRes = if (state.modelStatus.ready) {
+                    R.string.settings_offline_models_ready
+                } else {
+                    R.string.settings_offline_models_missing
+                },
+                iconRes = R.drawable.ic_hv_spatial,
             ),
         )
 

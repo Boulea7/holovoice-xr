@@ -52,6 +52,7 @@ import com.pico.spatial.ui.design.IconButton
 import com.pico.spatial.ui.design.Text
 import dev.holovoice.xr.R
 import dev.holovoice.xr.hooks.HoloVoiceOsHooks
+import dev.holovoice.xr.models.ModelSetupScreen
 import dev.holovoice.xr.model.ComputeTier
 import dev.holovoice.xr.model.ConnectionStatus
 import dev.holovoice.xr.model.DisplayMode
@@ -78,6 +79,8 @@ fun HoloVoiceMainWindow(
     var micDetailsOpen by remember { mutableStateOf(false) }
     // T15 speaker management panel.
     var speakerManagerOpen by remember { mutableStateOf(false) }
+    // C-T23 / A-T09 in-app offline model setup screen (opened from onboarding or settings).
+    var modelSetupOpen by remember { mutableStateOf(false) }
     val onCapture = {
         if (state.sessionRequested || state.micStreaming) controller.stopSession()
         else controller.startCaptions(LaunchActivity::requestMicrophonePermission)
@@ -302,6 +305,7 @@ fun HoloVoiceMainWindow(
                 onOpenAppSettings = { LaunchActivity.openAppSettings() },
                 onRefreshModels = controller::refreshOnDeviceModels,
                 onOpenProviders = controller::openProviderModal,
+                onOpenModelSetup = { modelSetupOpen = true },
             )
         }
 
@@ -334,6 +338,11 @@ fun HoloVoiceMainWindow(
                             controller.setOptionsOpen(false)
                             speakerManagerOpen = true
                         }
+                        SettingsAction.OPEN_MODEL_SETUP -> {
+                            // Host the self-contained C-T23 screen above the settings sheet;
+                            // closing it re-checks the registry so a finished install is picked up.
+                            modelSetupOpen = true
+                        }
                         SettingsAction.OPEN_COMPANION -> {
                             controller.setOptionsOpen(false)
                             spatial.openCompanionModal(controller)
@@ -354,6 +363,22 @@ fun HoloVoiceMainWindow(
                         SettingsAction.OPEN_RECOGNITION,
                         -> Unit // handled inside the sheet
                     }
+                },
+            )
+        }
+
+        // C-T23 / A-T09 full-screen in-app model supply (download / checksum / resume / extract).
+        // Mounted last so it covers the onboarding guide or the grouped settings sheet; its own
+        // controller is remembered by ModelSetupScreen and disposed on close.
+        AnimatedVisibility(
+            visible = modelSetupOpen,
+            enter = modalEnter,
+            exit = modalExit,
+        ) {
+            ModelSetupScreen(
+                onClose = {
+                    modelSetupOpen = false
+                    controller.refreshOnDeviceModels()
                 },
             )
         }
