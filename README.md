@@ -138,6 +138,8 @@ The native launcher uses the blue rings, three sound bars and white caption bubb
 | [`docs/OFFLINE_MODELS_AND_LATENCY.md`](./docs/OFFLINE_MODELS_AND_LATENCY.md) | Verified model URLs, byte sizes, `SM8850P` RAM/thermal budgets, 4-tier latency table, `AudioSource.UNPROCESSED` fix & cranium-anchored anti-bounce math |
 | [`docs/PROTOCOL_AND_PROVIDERS.md`](./docs/PROTOCOL_AND_PROVIDERS.md) | Canonical `v0.2.0` REST/WS/SSE/NDJSON schema, Bearer pairing, mDNS TXT, Phone Companion, Deepgram/OpenAI/Doubao codecs & Translator API |
 | [`docs/CONTEST_SUBMISSION_KIT.md`](./docs/CONTEST_SUBMISSION_KIT.md) | PICO Vibe Lab & Space Program 2026 submission kit, `<3 min` real on-headset demo shotlist, rubric alignment & verified banner checklist |
+| [`docs/PRIVACY.md`](./docs/PRIVACY.md) | Bilingual privacy policy draft: data categories, microphone/camera/spatial permissions, on-device/LAN/cloud paths, voiceprint review & deletion, model licenses, export and cleanup |
+| [`store/`](./store/README.md) | Bilingual PICO store listing drafts (`listing.zh-CN.md` / `listing.en.md`), privacy hosting guide, and the T08 asset manifest with the 2560×1440 detail-image checklist and validator |
 | [`skills/holovoice/SKILL.md`](./skills/holovoice/SKILL.md) | Turnkey AI Agent Skill for 1-command model provisioning, APK build/install, Mac LAN offload, and troubleshooting |
 | [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) | Automated CI across Go (`-race` + cross-compile), Python `local_asr`, WebSpatial, Android APK + 16 KB ELF + `PXRC-R1001`, and Zero-Leak / Zero-Demo Audit |
 
@@ -268,6 +270,18 @@ make audit
 - **[`Boulea7/pico-space-pro-kit`](https://github.com/Boulea7/pico-space-pro-kit)** — `spacepro` Go Super-CLI & MCP server (`doctor`, `wireless`, `offline`, `xr`, `captions`, `mac audio-guard`), `tools/spatial-lint`, and PICO Space Pro `SM8850P` engineering guides.
 - **[`Boulea7/netsight-mr`](https://github.com/Boulea7/netsight-mr)** — Kiroshi / ctOS Spatial MR Network & Smart-Home CyberDeck for PICO Space Pro.
 - **[`Boulea7/gazedrop-xr`](https://github.com/Boulea7/gazedrop-xr)** — Eye-Lock Peer Discovery, X25519 Cyber-Sigil AirDrop & Agent Context Telepathy for PICO Space Pro.
+
+---
+
+## Privacy / 隐私政策
+
+HoloVoice XR is privacy-first by design: the default on-device tier processes audio, captions and 192-dim CAM++ voiceprints entirely on the headset; there is no account, no analytics or advertising SDK, and `android:allowBackup="false"`. Camera frames are used only for local face tracking and are never saved or uploaded. The optional Mac LAN daemon stores transcripts and voiceprints in the user's own SQLite database; cloud providers are contacted only when you configure your own keys.
+
+HoloVoice XR 以隐私优先为设计原则：默认端侧路径下，音频、字幕与 192 维 CAM++ 声纹全部在头显本地处理；无账号、无分析或广告 SDK，`android:allowBackup="false"`。相机帧仅用于本地人脸追踪，不保存、不上传。可选的 Mac 局域网守护把字幕与声纹保存在用户自己的 SQLite 数据库中；只有在你主动配置密钥时才会联系第三方云服务商。
+
+- Bilingual privacy policy (draft for operator review, placeholders to be finalized before store submission): [`docs/PRIVACY.md`](./docs/PRIVACY.md) · 中英双语隐私政策草案（占位符待运营主体定稿）
+- Bilingual PICO store field drafts and hosting guide: [`store/`](./store/README.md) · 中英商店字段草案与隐私政策托管说明
+- The hosted privacy URL (operator-published) will be linked here and in the store listings. / 隐私政策托管 URL 由运营主体发布后回填到本节与商店字段。
 
 ---
 
