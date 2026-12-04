@@ -58,6 +58,23 @@
     <string name="onboarding_explore">Explore first</string>
     <string name="onboarding_recovery_title">Microphone permission is off</string>
 
+    <!-- T10 Grouped settings page -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_back">Back to settings groups</string>
+    <string name="settings_section_source">Speech source and backend</string>
+    <string name="settings_section_captions">Captions and translation</string>
+    <string name="settings_section_voiceprint">Voiceprint</string>
+    <string name="settings_section_phone">Phone companion</string>
+    <string name="settings_section_window">Windows and mixed reality</string>
+    <string name="settings_section_privacy">Permissions and privacy</string>
+    <string name="settings_bilingual">Bilingual translation</string>
+    <string name="settings_voiceprint_enrolled">Voiceprint enrolled</string>
+    <string name="settings_voiceprint_not_enrolled">No voiceprint yet</string>
+    <string name="settings_phone_connected">Phone microphone connected</string>
+    <string name="settings_privacy_policy">Privacy and data</string>
+    <string name="settings_privacy_title">Privacy and data practices</string>
+    <string name="settings_privacy_body">HoloVoice captures microphone audio for live transcription and, when camera placement is enabled, camera frames for face-anchored cards. On-device processing keeps audio and the 192-dimensional voiceprint on the headset; Mac/LAN and cloud tiers send audio only to the daemon or providers you configure. The voiceprint is stored in app-private storage and can be cleared from My Voice. Exports are saved through the system file picker under your control. The full hosted privacy policy is linked here once published.</string>
+
     <!-- Multi-Mode 3D Spatial MR Anchoring -->
     <string name="spatial_mr_title">Live captions</string>
     <string name="anchor_mode_face">Face Track</string>

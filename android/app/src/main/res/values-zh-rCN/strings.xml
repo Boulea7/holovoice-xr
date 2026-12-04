@@ -58,6 +58,23 @@
     <string name="onboarding_explore">先看看界面</string>
     <string name="onboarding_recovery_title">麦克风权限未开启</string>
 
+    <!-- T10 分组设置页 -->
+    <string name="settings_title">设置</string>
+    <string name="settings_back">返回设置分组</string>
+    <string name="settings_section_source">音源与后端</string>
+    <string name="settings_section_captions">字幕与翻译</string>
+    <string name="settings_section_voiceprint">声纹</string>
+    <string name="settings_section_phone">手机伴侣</string>
+    <string name="settings_section_window">窗口与全空间</string>
+    <string name="settings_section_privacy">权限与隐私</string>
+    <string name="settings_bilingual">双语翻译</string>
+    <string name="settings_voiceprint_enrolled">声纹已录入</string>
+    <string name="settings_voiceprint_not_enrolled">尚未录入声纹</string>
+    <string name="settings_phone_connected">手机麦克风已连接</string>
+    <string name="settings_privacy_policy">隐私与数据</string>
+    <string name="settings_privacy_title">隐私与数据说明</string>
+    <string name="settings_privacy_body">HoloVoice 采集麦克风音频用于实时转写；开启相机定位时采集相机画面用于人脸锚定卡片。端侧处理时音频与 192 维声纹均留在头显；Mac/LAN 与云端档位仅把音频发送到你配置的守护进程或服务商。声纹保存在应用私有存储，可在「我的声纹」中清除。导出通过系统文件选择器保存，由你掌控。完整托管隐私政策发布后将在此处链接。</string>
+
     <!-- 多模式 3D 说话人锚定 -->
     <string name="spatial_mr_title">实时字幕</string>
     <string name="anchor_mode_face">人脸追踪</string>

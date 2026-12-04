@@ -121,35 +121,8 @@ fun HoloVoiceMainWindow(
                     }
                 }
             }
-            if (state.optionsOpen) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().spatialGlass(RoundedCornerShape(20.dp), HoloVoiceTokens.GlassSurfaceElevated, 3.dp).padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(captureSourceLabel(state), style = HoloVoiceTokens.MetadataLabel,
-                        color = HoloVoiceTokens.TextSecondary, modifier = Modifier.padding(horizontal = 10.dp))
-                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        CaptionButton(R.string.action_providers, { controller.setOptionsOpen(false)
-                            controller.openProviderModal() })
-                        CaptionButton(if (state.providerConfig.bilingualEnabled) R.string.action_bilingual_on
-                            else R.string.action_bilingual_off, controller::toggleBilingual)
-                        CaptionButton(R.string.action_register_voice, { controller.setOptionsOpen(false)
-                            controller.openVoiceprintModal() })
-                        CaptionButton(R.string.action_phone_companion, { controller.setOptionsOpen(false)
-                            spatial.openCompanionModal(controller) })
-                    }
-                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        CaptionButton(R.string.action_popout_transcript, { controller.setOptionsOpen(false)
-                            HoloVoiceOsHooks.openDetachedTranscriptWindow(context) })
-                        CaptionButton(R.string.action_full_stage, { controller.setOptionsOpen(false)
-                            uiScope.launch { HoloVoiceOsHooks.openFullMrStage(context) } })
-                        if (!state.cameraPermissionGranted) {
-                            CaptionButton(R.string.perm_grant_camera, { LaunchActivity.requestCameraPermission() })
-                        }
-                        CaptionButton(R.string.perm_system_settings, { LaunchActivity.openAppSettings() })
-                    }
-                }
-            }
+            // T10: the gear opens the grouped settings page rendered as an overlay below; the
+            // old horizontal quick-button popover is removed (all actions live in the six groups).
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -285,6 +258,49 @@ fun HoloVoiceMainWindow(
                 onOpenAppSettings = { LaunchActivity.openAppSettings() },
                 onRefreshModels = controller::refreshOnDeviceModels,
                 onOpenProviders = controller::openProviderModal,
+            )
+        }
+
+        // T10 grouped settings page (gear); Back is intercepted by SpatialAnchoringCoordinator
+        // and closes state.optionsOpen via handleBackDismiss.
+        AnimatedVisibility(
+            visible = state.optionsOpen,
+            enter = modalEnter,
+            exit = modalExit,
+        ) {
+            GroupedSettingsSheet(
+                state = state,
+                onClose = { controller.setOptionsOpen(false) },
+                onToggleBilingual = controller::toggleBilingual,
+                onAction = { action ->
+                    when (action) {
+                        SettingsAction.OPEN_PROVIDERS -> {
+                            controller.setOptionsOpen(false)
+                            controller.openProviderModal()
+                        }
+                        SettingsAction.OPEN_VOICEPRINT -> {
+                            controller.setOptionsOpen(false)
+                            controller.openVoiceprintModal()
+                        }
+                        SettingsAction.OPEN_COMPANION -> {
+                            controller.setOptionsOpen(false)
+                            spatial.openCompanionModal(controller)
+                        }
+                        SettingsAction.OPEN_DETACHED_WINDOW -> {
+                            controller.setOptionsOpen(false)
+                            HoloVoiceOsHooks.openDetachedTranscriptWindow(context)
+                        }
+                        SettingsAction.OPEN_FULL_STAGE -> {
+                            controller.setOptionsOpen(false)
+                            uiScope.launch { HoloVoiceOsHooks.openFullMrStage(context) }
+                        }
+                        SettingsAction.REQUEST_CAMERA -> LaunchActivity.requestCameraPermission()
+                        SettingsAction.OPEN_APP_SETTINGS -> LaunchActivity.openAppSettings()
+                        SettingsAction.TOGGLE_BILINGUAL,
+                        SettingsAction.OPEN_PRIVACY_SUMMARY,
+                        -> Unit // handled inside the sheet
+                    }
+                },
             )
         }
     }
