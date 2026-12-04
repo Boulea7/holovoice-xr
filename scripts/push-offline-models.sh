@@ -21,27 +21,78 @@ AAR_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/${AAR_FI
 
 TEN_VAD_FILE="ten-vad.onnx"
 TEN_VAD_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/${TEN_VAD_FILE}"
+TEN_VAD_SIZE=332211
+TEN_VAD_SHA256="718cb7eef47e3cf5ddbe7e967a7503f46b8b469c0706872f494dfa921b486206"
 
 SILERO_VAD_FILE="silero_vad_v5.onnx"
 SILERO_VAD_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/${SILERO_VAD_FILE}"
+SILERO_VAD_SIZE=2313101
+SILERO_VAD_SHA256="6b99cbfd39246b6706f98ec13c7c50c6b299181f2474fa05cbc8046acc274396"
 
 XASR_DIR="sherpa-onnx-x-asr-480ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05"
 XASR_TAR="${XASR_DIR}.tar.bz2"
 XASR_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/${XASR_TAR}"
+XASR_SIZE=133895136
+XASR_SHA256="fa5f63d618e5a01526e275a358bb7772e403f84808a4769fba52cffd8160bf74"
 
 SENSEVOICE_DIR="sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09"
 SENSEVOICE_TAR="${SENSEVOICE_DIR}.tar.bz2"
 SENSEVOICE_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/${SENSEVOICE_TAR}"
+SENSEVOICE_SIZE=165783878
+SENSEVOICE_SHA256="7305f7905bfcf77fa0b39388a313f3da35c68d971661a65475b56fb2162c8e63"
 
 # Note exact upstream GitHub release tag spelling ("speaker-recongition-models")
 CAMPPLUS_FILE="3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx"
 CAMPPLUS_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/${CAMPPLUS_FILE}"
+CAMPPLUS_SIZE=28281165
+CAMPPLUS_SHA256="53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b"
 
 SERIAL="${ADB_SERIAL:-}"
 DOWNLOAD_ONLY=0
 WITH_AAR=0
 SHOW_HYMT_INFO=0
+PRINT_MANIFEST=0
+VERIFY_CHECKSUMS=1
 TARGET_PACKAGE="dev.holovoice.xr"
+
+# Prints the verified model manifest as JSON lines. The values must stay in sync with
+# android/app/src/main/kotlin/dev/holovoice/xr/models/ModelCatalog.kt (T23 in-app installer).
+print_manifest() {
+  local id file url size sha
+  local rows=(
+    "ten-vad|$TEN_VAD_FILE|$TEN_VAD_URL|$TEN_VAD_SIZE|$TEN_VAD_SHA256"
+    "silero-vad|$SILERO_VAD_FILE|$SILERO_VAD_URL|$SILERO_VAD_SIZE|$SILERO_VAD_SHA256"
+    "x-asr-streaming|$XASR_TAR|$XASR_URL|$XASR_SIZE|$XASR_SHA256"
+    "sensevoice|$SENSEVOICE_TAR|$SENSEVOICE_URL|$SENSEVOICE_SIZE|$SENSEVOICE_SHA256"
+    "campplus|$CAMPPLUS_FILE|$CAMPPLUS_URL|$CAMPPLUS_SIZE|$CAMPPLUS_SHA256"
+  )
+  for row in "${rows[@]}"; do
+    IFS='|' read -r id file url size sha <<<"$row"
+    printf '{"id":"%s","file":"%s","url":"%s","sizeBytes":%s,"sha256":"%s"}\n' \
+      "$id" "$file" "$url" "$size" "$sha"
+  done
+}
+
+verify_artifact() {
+  local dest="$1" expected_size="$2" expected_sha="$3" label="$4"
+  if [[ ! -s "$dest" ]]; then
+    echo "[verify][FAIL] $label missing: $dest" >&2
+    return 1
+  fi
+  local actual_size actual_sha
+  actual_size="$(stat -f%z "$dest" 2>/dev/null || stat -c%s "$dest")"
+  if [[ "$actual_size" != "$expected_size" ]]; then
+    echo "[verify][FAIL] $label size mismatch: expected $expected_size got $actual_size ($dest)" >&2
+    return 1
+  fi
+  actual_sha="$(shasum -a 256 "$dest" | awk '{print $1}')"
+  if [[ "$actual_sha" != "$expected_sha" ]]; then
+    echo "[verify][FAIL] $label SHA-256 mismatch: expected $expected_sha got $actual_sha ($dest)" >&2
+    echo "  Remove the file and re-run to re-download: $dest" >&2
+    return 1
+  fi
+  echo "[verify][ok] $label ($actual_size bytes)"
+}
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -65,6 +116,14 @@ while [[ $# -gt 0 ]]; do
       SHOW_HYMT_INFO=1
       shift
       ;;
+    --print-manifest)
+      PRINT_MANIFEST=1
+      shift
+      ;;
+    --no-verify)
+      VERIFY_CHECKSUMS=0
+      shift
+      ;;
     --help|-h)
       cat <<'USAGE'
 HoloVoice XR — Push Verified Offline ONNX Models to PICO Space Pro
@@ -75,6 +134,9 @@ Options:
   --download-only        Download & extract into ~/.cache/holovoice-models only
   --with-aar             Also download sherpa-onnx-static-link-onnxruntime-2.0.3.aar into android/app/libs/
   --with-hymt-info       Print offline local translator (HY-MT1.5-1.8B GGUF / llama-server :8080) guide
+  --print-manifest       Print the verified model manifest as JSON lines (id/url/size/sha256) and exit
+  --no-verify            Skip SHA-256/size verification of downloaded artifacts
+  --help|-h              Show this help
 USAGE
       exit 0
       ;;
@@ -84,6 +146,11 @@ USAGE
       ;;
   esac
 done
+
+if [[ "$PRINT_MANIFEST" -eq 1 ]]; then
+  print_manifest
+  exit 0
+fi
 
 download_file() {
   local dest="$1"
@@ -109,6 +176,15 @@ download_file "$CACHE_DIR/$SILERO_VAD_FILE" "$SILERO_VAD_URL"
 download_file "$CACHE_DIR/$CAMPPLUS_FILE" "$CAMPPLUS_URL"
 download_file "$CACHE_DIR/$XASR_TAR" "$XASR_URL"
 download_file "$CACHE_DIR/$SENSEVOICE_TAR" "$SENSEVOICE_URL"
+
+if [[ "$VERIFY_CHECKSUMS" -eq 1 ]]; then
+  echo "==> Step 1b: Verifying artifact sizes and SHA-256 digests"
+  verify_artifact "$CACHE_DIR/$TEN_VAD_FILE" "$TEN_VAD_SIZE" "$TEN_VAD_SHA256" "ten-vad"
+  verify_artifact "$CACHE_DIR/$SILERO_VAD_FILE" "$SILERO_VAD_SIZE" "$SILERO_VAD_SHA256" "silero-vad"
+  verify_artifact "$CACHE_DIR/$CAMPPLUS_FILE" "$CAMPPLUS_SIZE" "$CAMPPLUS_SHA256" "campplus"
+  verify_artifact "$CACHE_DIR/$XASR_TAR" "$XASR_SIZE" "$XASR_SHA256" "x-asr-streaming"
+  verify_artifact "$CACHE_DIR/$SENSEVOICE_TAR" "$SENSEVOICE_SIZE" "$SENSEVOICE_SHA256" "sensevoice"
+fi
 
 if [[ ! -s "$CACHE_DIR/$XASR_DIR/encoder.int8.onnx" ]]; then
   echo "[extract] $XASR_TAR"
