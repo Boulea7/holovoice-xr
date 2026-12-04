@@ -22,9 +22,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -39,7 +37,6 @@ import com.pico.spatial.ui.design.Text
 import dev.holovoice.xr.R
 import dev.holovoice.xr.export.TranscriptFormatter
 import dev.holovoice.xr.state.HoloVoiceUiState
-import kotlinx.coroutines.delay
 
 /**
  * Mode 2 — Immersive Bilingual Dialogue HUD (Galgame / MR translucent frame):
@@ -66,26 +63,14 @@ fun GalgameNovelModeView(
     var bookmarkedIds by remember { mutableStateOf(setOf<String>()) }
     val isBookmarked = activeCaption != null && bookmarkedIds.contains(activeCaption.id)
 
+    // T01: one shared deterministic typewriter drives BOTH streaming char-by-char reveal and
+    // the finalized-line typewriter (the reveal cursor chases growing partial text).
     val fullText = activeCaption?.text.orEmpty()
-    var revealedChars by remember(activeCaption?.utteranceId, activeCaption?.isFinal) {
-        mutableIntStateOf(if (activeCaption?.isFinal == true) 0 else fullText.length)
-    }
-    LaunchedEffect(activeCaption?.utteranceId, fullText, activeCaption?.isFinal) {
-        if (activeCaption?.isFinal != true) {
-            revealedChars = fullText.length
-            return@LaunchedEffect
-        }
-        var current = revealedChars.coerceAtMost(fullText.length)
-        while (current < fullText.length) {
-            current = (current + 3).coerceAtMost(fullText.length)
-            revealedChars = current
-            delay(16L)
-        }
-    }
+    val reveal = rememberCaptionReveal(activeCaption)
     val displayedText = if (fullText.isEmpty()) {
         stringResource(R.string.galgame_waiting)
     } else {
-        fullText.take(revealedChars.coerceAtLeast(1))
+        reveal.displayedText().ifEmpty { fullText.first().toString() }
     }
 
     Column(

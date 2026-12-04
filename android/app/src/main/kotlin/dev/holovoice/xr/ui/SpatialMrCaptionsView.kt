@@ -259,11 +259,15 @@ fun SpatialMrCaptionsView(
         ) {
             if (interlocutors.isNotEmpty()) {
                 val sortedVisible = inFovSpeakers.sortedBy { state.projections[it.id]?.relativeAzimuthDeg ?: 0f }
+                // T01: each anchored card owns its speaker's recent finalized turns as an on-card backlog.
+                val cardHistoryBySpeaker = StageCardPresentation.selectCards(state)
+                    .associate { it.speakerId to it.history }
                 val card: @Composable (SpeakerProfile, Modifier) -> Unit = { speaker, placement ->
                     SpeakerAnchorCaptionCard(
                         speaker = speaker,
                         projection = state.projections[speaker.id],
                         caption = state.latestCaptionForSpeaker(speaker.id),
+                        history = cardHistoryBySpeaker[speaker.id].orEmpty(),
                         bilingualEnabled = state.providerConfig.bilingualEnabled,
                         onPinHere = { onPinSpeaker(speaker.id); haptics.confirmAction() },
                         onUnpin = { onUnpinSpeaker(speaker.id) },
@@ -441,6 +445,7 @@ private fun SpeakerAnchorCaptionCard(
     speaker: SpeakerProfile,
     projection: SpeakerProjection?,
     caption: CaptionSegment?,
+    history: List<CaptionSegment> = emptyList(),
     bilingualEnabled: Boolean,
     onPinHere: () -> Unit,
     onUnpin: () -> Unit,
@@ -461,6 +466,10 @@ private fun SpeakerAnchorCaptionCard(
     var inlineRenameOpen by remember(speaker.id) { mutableStateOf(false) }
     var renameDraft by remember(speaker.id, speaker.name) { mutableStateOf(speaker.name) }
 
+    // T01: galgame-style character-by-character reveal on the anchored card (streaming chase +
+    // finalized typewriter), shared with the Dialogue mode frame.
+    val reveal = rememberCaptionReveal(caption)
+
     Column(
         modifier = modifier
             .widthIn(min = 300.dp, max = 460.dp)
@@ -469,7 +478,7 @@ private fun SpeakerAnchorCaptionCard(
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin),
     ) {
-        // Speaker Color Badge + Name + 1-Pinch Gaze-Pin
+        // Speaker Color Crest + Nameplate + 1-Pinch Gaze-Pin
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -477,10 +486,17 @@ private fun SpeakerAnchorCaptionCard(
         ) {
             Box(
                 modifier = Modifier
-                    .size(14.dp)
+                    .size(40.dp)
                     .clip(CircleShape)
-                    .background(accent),
-            )
+                    .background(accent.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = (speaker.name.firstOrNull() ?: 'H').uppercase(),
+                    style = HoloVoiceTokens.TitleSpatial.copy(fontSize = 18.sp, lineHeight = 22.sp),
+                    color = HoloVoiceTokens.TextPrimary,
+                )
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = speaker.name,
@@ -499,7 +515,7 @@ private fun SpeakerAnchorCaptionCard(
             }
         }
 
-        // Simultaneous Original Text + Real-Time Translation (Galgame/MR high-contrast readability)
+        // Galgame performance: typewriter original text + simultaneous real-time translation.
         if (caption == null) {
             Text(
                 text = stringResource(R.string.galgame_streaming),
@@ -508,9 +524,14 @@ private fun SpeakerAnchorCaptionCard(
                 maxLines = 2,
             )
         } else {
+            val streaming = !caption.isFinal
             Text(
-                text = if (caption.isFinal) caption.text else "${caption.text} …",
-                style = if (caption.isFinal) HoloVoiceTokens.CaptionFinal.copy(fontSize = 22.sp, lineHeight = 30.sp) else HoloVoiceTokens.CaptionPartial,
+                text = reveal.displayedText() + if (streaming) " ▌" else "",
+                style = if (caption.isFinal) {
+                    HoloVoiceTokens.CaptionGalgame.copy(fontSize = 20.sp, lineHeight = 28.sp)
+                } else {
+                    HoloVoiceTokens.CaptionPartial
+                },
                 color = if (caption.isFinal) HoloVoiceTokens.TextPrimary else HoloVoiceTokens.TextSecondary,
                 maxLines = 4,
             )
@@ -521,6 +542,59 @@ private fun SpeakerAnchorCaptionCard(
                     color = accent.copy(alpha = 0.94f),
                     maxLines = 3,
                 )
+            }
+        }
+
+        // On-card history backlog: this speaker's recent finalized bilingual turns stay next to them.
+        if (history.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(HoloVoiceTokens.ChipCorner))
+                    .background(HoloVoiceTokens.GlassSurfaceSubtle)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.spatial_card_history),
+                    style = HoloVoiceTokens.MetadataLabel,
+                    color = HoloVoiceTokens.TextMetadata,
+                    maxLines = 1,
+                )
+                history.forEach { old ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 5.dp)
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(accent.copy(alpha = 0.7f)),
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = old.text,
+                                style = HoloVoiceTokens.MetadataLabel,
+                                color = HoloVoiceTokens.TextSecondary,
+                                maxLines = 2,
+                            )
+                            if (bilingualEnabled && !old.translation.isNullOrBlank()) {
+                                Text(
+                                    text = old.translation,
+                                    style = HoloVoiceTokens.MetadataLabel,
+                                    color = HoloVoiceTokens.TextMetadata,
+                                    maxLines = 2,
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 

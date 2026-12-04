@@ -87,6 +87,7 @@
     <string name="galgame_pin_quote">Pin Quote</string>
     <string name="galgame_quoted">Pinned</string>
     <string name="galgame_empty_backlog">No finalized dialogue turns yet.</string>
+    <string name="spatial_card_history">Earlier lines from this speaker</string>
 
     <!-- Feishu Calm Mode & Detached Transcript Window -->
     <string name="feishu_title">Calm Live Transcript</string>
