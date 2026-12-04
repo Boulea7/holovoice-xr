@@ -281,6 +281,20 @@
     <string name="emotion_fearful">Fearful</string>
     <string name="emotion_surprised">Surprised</string>
     <string name="emotion_neutral">Neutral</string>
+
+    <!-- T15 Caption editing and speaker management -->
+    <string name="feishu_edit">Edit</string>
+    <string name="feishu_speakers">Speakers</string>
+    <string name="caption_edit_title">Edit this caption</string>
+    <string name="caption_edit_save">Save correction</string>
+    <string name="speaker_manage_title">Manage speakers</string>
+    <string name="speaker_manage_hint">Rename, recolor, or merge tracks that clustering split for the same person.</string>
+    <string name="speaker_manage_rename">Rename</string>
+    <string name="speaker_manage_color">Color</string>
+    <string name="speaker_manage_merge_into">Merge into</string>
+    <string name="speaker_manage_merge_confirm">Tap the target again to confirm the merge.</string>
+    <string name="speaker_manage_self">You</string>
+    <string name="speaker_manage_enrolled">Voiceprint enrolled</string>
     <string name="caption_direction_left">On your left</string>
     <string name="caption_direction_right">On your right</string>
     <string name="caption_direction_front">In front of you</string>

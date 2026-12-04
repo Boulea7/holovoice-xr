@@ -1227,6 +1227,32 @@ class HoloVoiceController(
         _state.update { machine.cancelRenameSpeaker(it) }
     }
 
+    // ---- T15 caption editing & speaker management ----
+
+    /** Persists a user text correction for a finalized caption segment. */
+    fun editCaptionText(segmentId: String, newText: String) {
+        _state.update { machine.editSegmentText(it, segmentId, newText) }
+        persistHistoryAsync()
+    }
+
+    /** Changes a speaker's display color and persists the roster. */
+    fun setSpeakerColor(speakerId: String, colorHex: String) {
+        _state.update { machine.setSpeakerColor(it, speakerId, colorHex) }
+        persistSpeakersAsync()
+    }
+
+    /**
+     * Merges [sourceId] into [targetId] locally (segments/partials/bookmarks/profiles) and
+     * persists. Daemon-tier propagation of the existing `speaker.merge` protocol frame needs a
+     * B-owned client sender (contract A-T15); the local merge is authoritative on the headset and
+     * survives restart via VoiceprintStore/TranscriptHistoryStore.
+     */
+    fun mergeSpeakers(sourceId: String, targetId: String) {
+        _state.update { machine.mergeSpeakers(it, sourceId, targetId) }
+        persistSpeakersAsync()
+        persistHistoryAsync()
+    }
+
     fun exportTranscript(format: ExportFormat) {
         if (_state.value.exportSaveState.busy) return
         val drain = stopDrain

@@ -253,6 +253,8 @@ data class CaptionSegment(
     val sourceRole: String? = null,
     val translatedPartial: Boolean = false,
     val retainedAtStop: Boolean = false,
+    // T15 — user corrected the transcript text in the editor; kept for history/export provenance.
+    val edited: Boolean = false,
 )
 
 enum class ConnectionStatus {

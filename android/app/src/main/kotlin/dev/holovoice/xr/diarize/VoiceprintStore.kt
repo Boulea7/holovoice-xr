@@ -91,9 +91,10 @@ class VoiceprintStore(
     }
 
     fun saveSpeakers(speakers: List<SpeakerProfile>): Boolean = runCatching {
-        val toPersist = speakers.filter { sp ->
-            sp.isSelf || sp.enrolled || sp.voiceprintVector.isNotEmpty()
-        }.map { sp ->
+        // T15: persist the full roster, including manually renamed / recolored / merged
+        // interlocutors that have no CAM++ embedding yet (the previous enrollment-only filter
+        // dropped those customizations on process restart).
+        val toPersist = speakers.map { sp ->
             PersistedSpeaker(
                 id = sp.id,
                 name = sp.name,

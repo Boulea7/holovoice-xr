@@ -73,6 +73,7 @@ class TranscriptHistoryStore(private val file: File) {
         val sourceRole: String? = null,
         val translatedPartial: Boolean = false,
         val retainedAtStop: Boolean = false,
+        val edited: Boolean = false,
     ) {
         fun toSegment(): CaptionSegment = CaptionSegment(
             id = id,
@@ -95,6 +96,7 @@ class TranscriptHistoryStore(private val file: File) {
             sourceRole = sourceRole,
             translatedPartial = translatedPartial,
             retainedAtStop = retainedAtStop,
+            edited = edited,
         )
 
         companion object {
@@ -118,6 +120,7 @@ class TranscriptHistoryStore(private val file: File) {
                 sourceRole = segment.sourceRole,
                 translatedPartial = segment.translatedPartial,
                 retainedAtStop = segment.retainedAtStop,
+                edited = segment.edited,
             )
         }
     }

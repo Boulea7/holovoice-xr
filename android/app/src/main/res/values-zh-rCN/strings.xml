@@ -281,6 +281,20 @@
     <string name="emotion_fearful">恐惧</string>
     <string name="emotion_surprised">惊讶</string>
     <string name="emotion_neutral">平静</string>
+
+    <!-- T15 字幕编辑与说话人管理 -->
+    <string name="feishu_edit">编辑</string>
+    <string name="feishu_speakers">说话人</string>
+    <string name="caption_edit_title">编辑这条字幕</string>
+    <string name="caption_edit_save">保存修改</string>
+    <string name="speaker_manage_title">管理说话人</string>
+    <string name="speaker_manage_hint">重命名、改色，或把聚类拆成多个轨道的同一个人合并。</string>
+    <string name="speaker_manage_rename">重命名</string>
+    <string name="speaker_manage_color">颜色</string>
+    <string name="speaker_manage_merge_into">合并到</string>
+    <string name="speaker_manage_merge_confirm">再次点击目标以确认合并。</string>
+    <string name="speaker_manage_self">本人</string>
+    <string name="speaker_manage_enrolled">已录入声纹</string>
     <string name="caption_direction_left">左侧</string>
     <string name="caption_direction_right">右侧</string>
     <string name="caption_direction_front">前方</string>

@@ -76,6 +76,8 @@ fun HoloVoiceMainWindow(
     val uiScope = rememberCoroutineScope()
     // T14 microphone status capsule details overlay.
     var micDetailsOpen by remember { mutableStateOf(false) }
+    // T15 speaker management panel.
+    var speakerManagerOpen by remember { mutableStateOf(false) }
     val onCapture = {
         if (state.sessionRequested || state.micStreaming) controller.stopSession()
         else controller.startCaptions(LaunchActivity::requestMicrophonePermission)
@@ -181,6 +183,8 @@ fun HoloVoiceMainWindow(
                             onExport = controller::exportTranscript,
                             onSaveExport = controller::saveExportPreview,
                             onCloseExportPreview = controller::closeExportPreview,
+                            onEditCaption = controller::editCaptionText,
+                            onOpenSpeakerManagement = { speakerManagerOpen = true },
                         )
                     }
                 }
@@ -266,6 +270,21 @@ fun HoloVoiceMainWindow(
             )
         }
 
+        // T15 speaker management (rename / color / merge).
+        AnimatedVisibility(
+            visible = speakerManagerOpen,
+            enter = modalEnter,
+            exit = modalExit,
+        ) {
+            SpeakerManagementSheet(
+                state = state,
+                onClose = { speakerManagerOpen = false },
+                onRename = controller::renameSpeakerQuick,
+                onSetColor = controller::setSpeakerColor,
+                onMerge = controller::mergeSpeakers,
+            )
+        }
+
         // T09 first-launch three-step guide (mic -> optional camera/face -> ready).
         AnimatedVisibility(
             visible = state.onboarding.visible,
@@ -309,6 +328,10 @@ fun HoloVoiceMainWindow(
                         SettingsAction.OPEN_VOICEPRINT -> {
                             controller.setOptionsOpen(false)
                             controller.openVoiceprintModal()
+                        }
+                        SettingsAction.OPEN_SPEAKERS -> {
+                            controller.setOptionsOpen(false)
+                            speakerManagerOpen = true
                         }
                         SettingsAction.OPEN_COMPANION -> {
                             controller.setOptionsOpen(false)
@@ -439,8 +462,10 @@ fun DetachedTranscriptWindow(
     modifier: Modifier = Modifier,
 ) {
     val state by controller.state.collectAsState()
+    var speakerManagerOpen by remember { mutableStateOf(false) }
+    Box(modifier = modifier.fillMaxSize()) {
     Column(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize().spatialGlass(RoundedCornerShape(HoloVoiceTokens.OuterCorner), HoloVoiceTokens.Window)
             .padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin),
@@ -486,8 +511,20 @@ fun DetachedTranscriptWindow(
             onExport = controller::exportTranscript,
             onSaveExport = controller::saveExportPreview,
             onCloseExportPreview = controller::closeExportPreview,
+            onEditCaption = controller::editCaptionText,
+            onOpenSpeakerManagement = { speakerManagerOpen = true },
             isDetachedWindow = true,
         )
+    }
+        if (speakerManagerOpen) {
+            SpeakerManagementSheet(
+                state = state,
+                onClose = { speakerManagerOpen = false },
+                onRename = controller::renameSpeakerQuick,
+                onSetColor = controller::setSpeakerColor,
+                onMerge = controller::mergeSpeakers,
+            )
+        }
     }
 }
 

@@ -30,6 +30,8 @@ enum class SettingsAction {
     TOGGLE_BILINGUAL,
     OPEN_APPEARANCE,
     OPEN_VOICEPRINT,
+    /** T15 speaker management panel (rename, color, merge unknown speakers). */
+    OPEN_SPEAKERS,
     OPEN_COMPANION,
     OPEN_DETACHED_WINDOW,
     OPEN_FULL_STAGE,
@@ -130,6 +132,13 @@ object SettingsCatalog {
                     R.string.settings_voiceprint_not_enrolled
                 },
                 iconRes = R.drawable.ic_hv_voiceprint,
+            ),
+            SettingsRow.ActionRow(
+                id = "manage_speakers",
+                titleRes = R.string.speaker_manage_title,
+                action = SettingsAction.OPEN_SPEAKERS,
+                subtitleRes = R.string.speaker_manage_hint,
+                iconRes = R.drawable.ic_hv_galgame,
             ),
         )
 
