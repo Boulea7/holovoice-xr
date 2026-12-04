@@ -85,6 +85,45 @@ type Server struct {
 	trMu        sync.Mutex
 	trByUtt     map[string]*translateTrack
 	connCounter atomic.Uint64
+
+	// wsTiming bounds WebSocket liveness and writes so half-open peers (WiFi
+	// switches, headset sleep) cannot pin reader goroutines or hub subscriptions.
+	wsTiming wsTiming
+}
+
+// wsTiming configures WebSocket read deadlines, server-initiated pings, and write timeouts.
+// Package-level defaults are production values; tests construct a Server and shorten them.
+type wsTiming struct {
+	// readTimeout is the maximum gap between inbound frames. It is refreshed by
+	// every data frame and by Ping/Pong control frames.
+	readTimeout time.Duration
+	// pingInterval is how often the server sends a protocol Ping. Must be well
+	// below readTimeout so a healthy peer's Pong refreshes the deadline.
+	pingInterval time.Duration
+	// writeTimeout bounds every JSON/control write; a timed-out write corrupts
+	// the connection and the writer goroutine exits.
+	writeTimeout time.Duration
+}
+
+func defaultWSTiming() wsTiming {
+	return wsTiming{
+		readTimeout:  90 * time.Second,
+		pingInterval: 30 * time.Second,
+		writeTimeout: 10 * time.Second,
+	}
+}
+
+func (t wsTiming) withDefaults() wsTiming {
+	if t.readTimeout <= 0 {
+		t.readTimeout = defaultWSTiming().readTimeout
+	}
+	if t.pingInterval <= 0 {
+		t.pingInterval = defaultWSTiming().pingInterval
+	}
+	if t.writeTimeout <= 0 {
+		t.writeTimeout = defaultWSTiming().writeTimeout
+	}
+	return t
 }
 
 // NewServer constructs a production HoloVoice Server (defaulting to real "local" provider with ZERO demo speakers).
@@ -195,6 +234,7 @@ func NewServer(opts Options) *Server {
 		mdnsInstance:    opts.MDNSInstance,
 		factory:         opts.Factory,
 		trByUtt:         make(map[string]*translateTrack),
+		wsTiming:        defaultWSTiming(),
 		upgrader: websocket.Upgrader{
 			ReadBufferSize:  8192,
 			WriteBufferSize: 8192,
@@ -582,6 +622,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/speakers/enroll", s.requireAuth(s.handleSpeakerEnroll))
 	mux.HandleFunc("/api/v1/speakers/", s.requireAuth(s.handleSpeakerByID))
 	mux.HandleFunc("/api/v1/transcript", s.requireAuth(s.handleTranscript))
+	mux.HandleFunc("/api/v1/captions", s.requireAuth(s.handleCaptionPush))
 	mux.HandleFunc("/api/v1/events", s.requireAuth(s.handleSSE))
 	mux.HandleFunc("/ws/captions", s.requireAuth(s.handleWebSocket))
 	mux.HandleFunc("/ws/companion", s.requireAuth(s.handleCompanionWebSocket))
@@ -1052,6 +1093,120 @@ func (s *Server) handleTranscript(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// captionPushRequest is the T25 external injection contract for POST /api/v1/captions
+// and the WS "caption.push" control frame. Fields mirror hub.CaptionSegment so KIT
+// `captions push` can forward either plain text or a full NDJSON caption line.
+type captionPushRequest struct {
+	Text        string            `json:"text"`
+	Translation string            `json:"translation"`
+	SpeakerID   string            `json:"speaker_id"`
+	SpeakerName string            `json:"speaker_name"`
+	Lang        string            `json:"lang"`
+	TargetLang  string            `json:"target_lang"`
+	UtteranceID string            `json:"utterance_id"`
+	Emotion     string            `json:"emotion"`
+	Confidence  float64           `json:"confidence"`
+	IsFinal     *bool             `json:"is_final"`
+	Anchor      *diarize.Anchor3D `json:"anchor"`
+}
+
+const maxInjectedCaptionRunes = 8000
+
+// handleCaptionPush accepts external lines (Agent replies, KIT/CLI text, third-party
+// programs) and publishes them into the same hub caption stream consumed by WS/SSE,
+// NDJSON, transcript REST/export and the headset spatial cards. Auth is the shared
+// Bearer pairing middleware (loopback trusted in ModeLAN).
+func (s *Server) handleCaptionPush(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	var req captionPushRequest
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	seg, err := s.injectCaption(req)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	eventType := hub.EventCaptionPartial
+	if seg.IsFinal {
+		eventType = hub.EventCaptionFinal
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":       true,
+		"event":    eventType,
+		"segment":  seg,
+		"ws_path":  "/ws/captions",
+		"sse_path": "/api/v1/events",
+	})
+}
+
+// injectCaption validates and publishes one externally injected caption. Injected
+// lines bypass ASR/diarization audio assignment and use a get-or-create external
+// speaker (default stable id "agent") so they render on the same speaker cards.
+// The published event is the standard caption.partial/caption.final frame, so all
+// existing clients and the spatial UI render it without protocol changes.
+func (s *Server) injectCaption(req captionPushRequest) (hub.CaptionSegment, error) {
+	text := strings.TrimSpace(req.Text)
+	if text == "" {
+		return hub.CaptionSegment{}, errors.New("text is required")
+	}
+	if utf8.RuneCountInString(text) > maxInjectedCaptionRunes {
+		return hub.CaptionSegment{}, fmt.Errorf("text too long: max %d runes", maxInjectedCaptionRunes)
+	}
+	isFinal := true
+	if req.IsFinal != nil {
+		isFinal = *req.IsFinal
+	}
+
+	speakerID := strings.TrimSpace(req.SpeakerID)
+	if speakerID == "" {
+		speakerID = "agent"
+	}
+	speakerName := strings.TrimSpace(req.SpeakerName)
+	sp, created := s.registry.UpsertExternalSpeaker(speakerID, speakerName, req.Anchor)
+	if created {
+		s.persistSpeaker(sp.ID)
+		s.hub.PublishSpeakerUpdate(sp)
+	}
+
+	conf := req.Confidence
+	if conf <= 0 || conf > 1 {
+		conf = 0.99
+	}
+	seg := hub.CaptionSegment{
+		UtteranceID: strings.TrimSpace(req.UtteranceID),
+		SpeakerID:   sp.ID,
+		SpeakerName: sp.Name,
+		IsSelf:      sp.Role == diarize.RoleSelf,
+		SourceRole:  "external_push",
+		ComputeTier: "external_push",
+		Text:        text,
+		Translation: strings.TrimSpace(req.Translation),
+		Lang:        strings.TrimSpace(req.Lang),
+		TargetLang:  strings.TrimSpace(req.TargetLang),
+		IsFinal:     isFinal,
+		Confidence:  conf,
+		Emotion:     strings.TrimSpace(req.Emotion),
+	}
+	if req.Anchor != nil {
+		anchor := req.Anchor.NormalizeCoords()
+		seg.Anchor = &anchor
+	} else {
+		anchor := sp.Anchor
+		seg.Anchor = &anchor
+	}
+
+	published := s.hub.PublishCaption(seg)
+	if published.IsFinal && s.store != nil {
+		_ = s.store.UpsertSegment(published)
+	}
+	return published, nil
+}
+
 func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -1153,30 +1308,61 @@ func (s *Server) serveWS(w http.ResponseWriter, r *http.Request, defaultSourceRo
 		meta.channelHint = "right"
 	}
 
+	timing := s.wsTiming.withDefaults()
+
 	subCh, unsub := s.hub.Subscribe(128)
 	defer unsub()
 
 	directCh := make(chan hub.Event, 32)
-	doneCh := make(chan struct{})
+	writerDone := make(chan struct{})
 
+	// Liveness deadline: a half-open peer (WiFi switch, headset sleep, NAT timeout)
+	// never sends another frame, so ReadMessage must time out instead of blocking forever.
+	_ = conn.SetReadDeadline(time.Now().Add(timing.readTimeout))
+	conn.SetPongHandler(func(string) error {
+		return conn.SetReadDeadline(time.Now().Add(timing.readTimeout))
+	})
+	// Clients (OkHttp/Web) also send protocol Pings; answer with Pong and treat the
+	// control frame as liveness proof so the read deadline is refreshed.
+	conn.SetPingHandler(func(appData string) error {
+		_ = conn.SetReadDeadline(time.Now().Add(timing.readTimeout))
+		return conn.WriteControl(websocket.PongMessage, []byte(appData), time.Now().Add(timing.writeTimeout))
+	})
+
+	// Single writer goroutine owns every conn write (JSON frames and server Pings).
 	go func() {
-		defer close(doneCh)
-		if err := conn.WriteJSON(s.hub.SnapshotEvent()); err != nil {
+		defer close(writerDone)
+		pingTicker := time.NewTicker(timing.pingInterval)
+		defer pingTicker.Stop()
+
+		writeJSON := func(ev hub.Event) bool {
+			_ = conn.SetWriteDeadline(time.Now().Add(timing.writeTimeout))
+			if err := conn.WriteJSON(ev); err != nil {
+				return false
+			}
+			return true
+		}
+
+		if !writeJSON(s.hub.SnapshotEvent()) {
 			return
 		}
 		for {
 			select {
+			case <-pingTicker.C:
+				// WriteControl is safe concurrently with the reader's PingHandler Pong writes.
+				if err := conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(timing.writeTimeout)); err != nil {
+					return
+				}
 			case ev := <-directCh:
-				if err := conn.WriteJSON(ev); err != nil {
+				if !writeJSON(ev) {
 					return
 				}
 			case ev, open := <-subCh:
-				if !open {
+				if !open || !writeJSON(ev) {
 					return
 				}
-				if err := conn.WriteJSON(ev); err != nil {
-					return
-				}
+			case <-r.Context().Done():
+				return
 			}
 		}
 	}()
@@ -1184,16 +1370,19 @@ func (s *Server) serveWS(w http.ResponseWriter, r *http.Request, defaultSourceRo
 	sendDirect := func(ev hub.Event) {
 		select {
 		case directCh <- ev:
-		case <-doneCh:
+		case <-writerDone:
 		default:
+			// Writer stalled; drop the direct event rather than blocking the read loop.
 		}
 	}
 
 	for {
 		msgType, data, err := conn.ReadMessage()
 		if err != nil {
-			return
+			break
 		}
+		// Any inbound data frame proves the peer is alive; refresh the liveness deadline.
+		_ = conn.SetReadDeadline(time.Now().Add(timing.readTimeout))
 		switch msgType {
 		case websocket.BinaryMessage:
 			s.ingestWSBinary(r.Context(), meta, data)
@@ -1201,6 +1390,12 @@ func (s *Server) serveWS(w http.ResponseWriter, r *http.Request, defaultSourceRo
 			s.handleWSControlMessage(r.Context(), meta, data, sendDirect)
 		}
 	}
+
+	// Deterministic teardown: unregister the hub subscription, close the socket to
+	// unblock the writer's in-flight write, and wait for the writer goroutine to exit.
+	unsub()
+	_ = conn.Close()
+	<-writerDone
 }
 
 func (s *Server) ingestWSBinary(ctx context.Context, meta *wsSessionMeta, data []byte) {
@@ -1298,6 +1493,14 @@ func (s *Server) handleWSControlMessage(ctx context.Context, meta *wsSessionMeta
 		X              float64             `json:"x"`
 		Y              float64             `json:"y"`
 		Z              float64             `json:"z"`
+		// T25 caption.push injection frame (same contract as POST /api/v1/captions).
+		Text        string            `json:"text"`
+		Translation string            `json:"translation"`
+		Lang        string            `json:"lang"`
+		UtteranceID string            `json:"utterance_id"`
+		IsFinal     *bool             `json:"is_final"`
+		Confidence  float64           `json:"confidence"`
+		Anchor      *diarize.Anchor3D `json:"anchor"`
 	}
 	if err := json.Unmarshal(raw, &msg); err != nil {
 		sendDirect(hub.Event{
@@ -1314,6 +1517,25 @@ func (s *Server) handleWSControlMessage(ctx context.Context, meta *wsSessionMeta
 			Type: hub.EventPong,
 			TsMs: time.Now().UnixMilli(),
 		})
+
+	case "caption.push":
+		// T25 ingress frame: same injection core as POST /api/v1/captions. The
+		// resulting caption event is broadcast to every subscriber including this
+		// connection, so no separate ack frame is needed on success.
+		if _, err := s.injectCaption(captionPushRequest{
+			Text:        msg.Text,
+			Translation: msg.Translation,
+			SpeakerID:   msg.SpeakerID,
+			SpeakerName: msg.SpeakerName,
+			Lang:        msg.Lang,
+			TargetLang:  msg.TargetLang,
+			UtteranceID: msg.UtteranceID,
+			Confidence:  msg.Confidence,
+			IsFinal:     msg.IsFinal,
+			Anchor:      msg.Anchor,
+		}); err != nil {
+			sendDirect(hub.Event{Type: hub.EventError, TsMs: time.Now().UnixMilli(), Message: err.Error()})
+		}
 
 	case "session.hello":
 		if strings.TrimSpace(msg.SourceRole) != "" {

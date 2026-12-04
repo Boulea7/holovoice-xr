@@ -435,6 +435,50 @@ func (r *Registry) Update(id string, req UpdateSpeakerRequest) (Speaker, error) 
 	return sp, nil
 }
 
+// UpsertExternalSpeaker get-or-creates a speaker for externally injected captions
+// (Agent/CLI/third-party text pushed via POST /api/v1/captions or the caption.push
+// WS frame). Unlike Enroll it requires no voiceprint; the speaker is marked active
+// so spatial cards and the speaker roster render the injected line. It returns the
+// speaker and true when a new record was created.
+func (r *Registry) UpsertExternalSpeaker(id, name string, anchor *Anchor3D) (Speaker, bool) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		id = "agent"
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		name = "Agent"
+	}
+	nowMs := time.Now().UnixMilli()
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	canonical := r.resolveAliasLocked(id)
+	if rec, ok := r.records[canonical]; ok {
+		if name != "" && name != rec.speaker.Name {
+			rec.speaker.Name = name
+		}
+		if anchor != nil && !rec.speaker.Anchor.Pinned {
+			rec.speaker.Anchor = anchor.NormalizeCoords()
+		}
+		r.markActiveLocked(canonical, nowMs)
+		sp := cloneSpeaker(rec.speaker)
+		return sp, false
+	}
+
+	role := RoleInterlocutor
+	if strings.EqualFold(canonical, "me") {
+		role = RoleSelf
+		if name == "Agent" {
+			name = "Me"
+		}
+	}
+	sp := r.createSpeakerLocked(canonical, name, role, nil, anchor, 0.99, nowMs)
+	r.markActiveLocked(sp.ID, nowMs)
+	return cloneSpeaker(sp), true
+}
+
 // Merge merges sourceID into targetID, combining 192-dim CAM++ centroids weighted by sample count,
 // recording sourceID as a persistent alias of targetID, and deleting sourceID from active records.
 func (r *Registry) Merge(sourceID, targetID string) (Speaker, error) {

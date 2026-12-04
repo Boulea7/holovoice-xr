@@ -87,6 +87,14 @@ func (h *Hub) Subscribe(bufferSize int) (<-chan Event, func()) {
 	return ch, unsub
 }
 
+// SubscriberCount returns the number of active fanout subscribers (WS/SSE connections).
+// It is used by heartbeat/cleanup tests and operational diagnostics to detect subscription leaks.
+func (h *Hub) SubscriberCount() int {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return len(h.subscribers)
+}
+
 // SnapshotEvent captures the full current speakers and transcript segments for new subscribers.
 func (h *Hub) SnapshotEvent() Event {
 	h.mu.RLock()
