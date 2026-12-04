@@ -71,6 +71,7 @@ class PhoneCompanionReceiver(
                 return@launch
             }
             serverSocket = server
+            val phones = PhoneConnectionPresence(onClientConnected, onClientDisconnected)
             val clients = ConcurrentHashMap.newKeySet<Socket>()
             try {
                 while (isActive && !server.isClosed) {
@@ -82,7 +83,12 @@ class PhoneCompanionReceiver(
                     clients.add(client)
                     launch(Dispatchers.IO) {
                         try {
-                            handleClient(client, onClientConnected, onAudio, onClientDisconnected)
+                            handleClient(
+                                socket = client,
+                                onConnected = { peer -> phones.join(client, peer) },
+                                onAudio = onAudio,
+                                onDisconnected = { phones.leave(client) },
+                            )
                         } finally {
                             clients.remove(client)
                             runCatching { client.close() }
@@ -319,5 +325,23 @@ class PhoneCompanionReceiver(
                 .firstOrNull { !it.isLoopbackAddress && !it.isLinkLocalAddress }
                 ?.hostAddress
         }.getOrNull()
+    }
+}
+
+/** A reconnect can finish its handshake before the old socket reports its close. */
+internal class PhoneConnectionPresence(
+    private val onFirst: (String) -> Unit,
+    private val onLast: () -> Unit,
+) {
+    private val connected = mutableSetOf<Socket>()
+
+    @Synchronized
+    fun join(client: Socket, peer: String) {
+        if (connected.add(client) && connected.size == 1) onFirst(peer)
+    }
+
+    @Synchronized
+    fun leave(client: Socket) {
+        if (connected.remove(client) && connected.isEmpty()) onLast()
     }
 }
