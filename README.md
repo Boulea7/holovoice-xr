@@ -276,7 +276,7 @@ make audit
 ## Companion Ecosystem / 关联开源生态
 
 - **[`Boulea7/pico-space-pro-kit`](https://github.com/Boulea7/pico-space-pro-kit)** — `spacepro` Go Super-CLI & MCP server (`doctor`, `wireless`, `offline`, `xr`, `captions`, `mac audio-guard`), `tools/spatial-lint`, and PICO Space Pro `SM8850P` engineering guides.
-- **[`Boulea7/netsight-mr`](https://github.com/Boulea7/netsight-mr)** — Kiroshi / ctOS Spatial MR Network & Smart-Home CyberDeck for PICO Space Pro.
+- **[`Boulea7/netsight-mr`](https://github.com/Boulea7/netsight-mr)** — Cyber Optics / Metro Frost Spatial MR Network & Smart-Home Deck for PICO Space Pro.
 - **[`Boulea7/gazedrop-xr`](https://github.com/Boulea7/gazedrop-xr)** — Eye-Lock Peer Discovery, X25519 Cyber-Sigil AirDrop & Agent Context Telepathy for PICO Space Pro.
 
 ---
