@@ -30,11 +30,11 @@ INTERVAL_SEC="${INTERVAL_SEC:-60}"
 
 if [[ -n "${1:-}" ]]; then
   EVIDENCE_DIR="$1"
-elif [[ -n "${EVIDENCE_DIR:-}" ]]; then
-  EVIDENCE_DIR="$EVIDENCE_DIR"
 else
   STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
-  EVIDENCE_DIR="$HOME/holovoice-t06-evidence/t06-${STAMP}"
+  # An exported EVIDENCE_DIR wins; otherwise use the private evidence root
+  # outside the repository (the readback contains the device serial).
+  EVIDENCE_DIR="${EVIDENCE_DIR:-$HOME/holovoice-t06-evidence/t06-${STAMP}}"
 fi
 mkdir -p "$EVIDENCE_DIR"
 

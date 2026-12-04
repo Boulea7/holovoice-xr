@@ -286,12 +286,19 @@ jobs:
           for script in release/scripts/*.sh; do
             bash -n "$script"
           done
+          if command -v shellcheck >/dev/null 2>&1; then
+            shellcheck release/scripts/*.sh
+          else
+            echo "shellcheck unavailable on this runner; bash -n and the fake-adb self-test still gate the scripts"
+          fi
           BAD_BINS="$(git ls-files '*.onnx' '*.gguf' '*.aar' '*.tar.bz2' || true)"
           if [[ -n "$BAD_BINS" ]]; then
             echo "[FAIL] Large model or AAR binaries must never be committed to git:" >&2
             echo "$BAD_BINS" >&2
             exit 1
           fi
+      - name: Run release script self-tests (fake adb harness, T06)
+        run: make test-release-scripts
       - name: Verify docs/skills hygiene and local Markdown links
         run: |
           python3 - <<'PY'
