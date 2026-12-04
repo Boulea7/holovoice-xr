@@ -172,7 +172,7 @@ class HoloVoiceDaemonClient(
             runCatching {
                 val url = toHttpUrl(config.daemonUrl, "/api/v1/pair/start")
                 val req = Request.Builder()
-                    .url(url)
+                    .url(wireUrl(url))
                     .applyAuth(config)
                     .post("{}".toRequestBody(jsonMediaType))
                     .build()
