@@ -75,3 +75,21 @@
 - `.github/PULL_REQUEST_TEMPLATE.md`：PR 模板与检查清单（分区/测试证据/真机验收/签名合规/线程收口）。
 - 本文件：只读快照与分类路由。
 - 未做的外部动作（回复/resolve/PR 正文编辑/合并）计入 skipped，等待本人授权。
+
+## 集成阶段裁定与合流状态（claude/hv-xr-iterate，2026-12-04）
+
+五个分区分支 `claude/hv-xr-A..E` 已按 A→B→C→D→E 顺序以 `--no-ff` 合入集成分支（合并提交主题 `merge zone A` … `merge zone E`）。A 与 B 各自携带的 T03 提交、A 与 C 各自携带的 T24 提交内容逐字节一致（cherry-pick），其余文件范围互不重叠，五次合并均无冲突；重复内容由三方合并自动收敛，未丢失任何分区提交。
+
+### U03 目录归属裁定（E-T29 契约要求集成者裁定）
+
+`android/app/src/main/kotlin/dev/holovoice/xr/translate/` 包（`ClausePrefixTranslator.kt` 等 Android 端翻译管线）**划归分区 A 的 Android 客户端范围**：它由 `state/HoloVoiceController` 持有并被 galgame 双语演出（T01）与转录视图消费，属于与 A 的双语呈现同层的客户端翻译接线；分区 C 拥有的是 `asr/` 端侧识别与 `models/` 模型供给，分区 B 拥有的是 `protocol/` 与 Go 守护/协议，均不包含该包。此后 U03 及该包的评审回流按 A 路由处理。
+
+### U03 代码项的集成收口
+
+U03 指出的模型 id 精确匹配会把 `llama3:latest` 类 Ollama 可达服务误判为离线。合流后核对：探针已有 `:latest` 兜底且 `OnDeviceAndTranslationTest` 覆盖 `speech-mt` ↔ `speech-mt:latest`，但匹配仍是单向、大小写敏感。集成阶段将匹配抽为纯函数 `ClausePrefixTranslator.modelIdMatches(configured, listedId)`：对两侧对称应用隐式 `:latest` 标签并做 trim/大小写不敏感比较，显式非 latest 标签（如 `llama3:8b`）仍严格匹配；探针改为调用该函数，并新增 `modelIdMatchesNormalizesOllamaTagsCaseAndWhitespaceForU03` 用例（含 `llama3`/`llama3:latest` 双向、大小写与空白、不匹配反例）。该修复随 `contract: E-T29 ...` 提交；真实 Ollama/llama.cpp 服务的探针行为列入真机/本地服务待验。
+
+### 其余 36 条线程与外部写操作
+
+- 本表路由到 A/B/C/D 的线程，其对应任务批次（T02/T03/T06/T09/T10/T11/T13/T14/T15/T17/T18/T23/T24/T25/T26/T28/T29/T30）已在 A–E 分支交付并合流；集成阶段另按 `docs/iterate/contracts/` 补齐了跨分区接缝（A-T13 pair/start 别名、A-T15 merge 发送、C-T24 events 全链路、A-T09/C-T23 ModelSetupScreen 接线、A-T10 隐私政策入口、A-T18 密度 CI 校验、E-T05 ignore 模式）。各线程在 PR 上的逐条回复、resolve 与 PR 正文编辑仍属外部写操作，本轮集成按规则**未执行任何 GitHub 写操作、未推送、未建标签**；用户授权后可按本文件第 66–71 行流程批量收口，并在回复中引用集成分支的契约提交 SHA。
+- 路由到 F 的 6 条（U11/U13/U14/U19/U25/U27，含 P1 的 U11 浅色 partial 对比）属于跨端 Web 与工具链分区，按本轮任务边界在套件仓库处理，不在 HoloVoice 集成分支内修改 `web/`。
+
