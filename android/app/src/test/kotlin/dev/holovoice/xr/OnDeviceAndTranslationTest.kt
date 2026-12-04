@@ -51,6 +51,25 @@ class OnDeviceAndTranslationTest {
     }
 
     @Test
+    fun modelIdMatchesNormalizesOllamaTagsCaseAndWhitespaceForU03() {
+        // U03 / E-T29: a reachable Ollama server listing "llama3:latest" must not be
+        // judged offline whether the user configured the bare name or the full tag.
+        assertTrue(ClausePrefixTranslator.modelIdMatches("llama3:latest", "llama3:latest"))
+        assertTrue(ClausePrefixTranslator.modelIdMatches("llama3", "llama3:latest"))
+        assertTrue(ClausePrefixTranslator.modelIdMatches("llama3:latest", "llama3"))
+        assertTrue(ClausePrefixTranslator.modelIdMatches("  llama3:latest  ", "LLAMA3:LATEST"))
+        assertTrue(ClausePrefixTranslator.modelIdMatches("LLAMA3", "llama3:latest"))
+        // Existing implicit-latest behavior for the default local model family.
+        assertTrue(ClausePrefixTranslator.modelIdMatches("speech-mt", "speech-mt:latest"))
+        // Explicit non-latest tags and unrelated ids must not match.
+        assertFalse(ClausePrefixTranslator.modelIdMatches("llama3:8b", "llama3:latest"))
+        assertFalse(ClausePrefixTranslator.modelIdMatches("speech-mt", "speech-mt:large"))
+        assertFalse(ClausePrefixTranslator.modelIdMatches("llama3", "qwen2.5:7b"))
+        assertFalse(ClausePrefixTranslator.modelIdMatches("", "llama3:latest"))
+        assertFalse(ClausePrefixTranslator.modelIdMatches("llama3", ""))
+    }
+
+    @Test
     fun configuredCloudKeyDoesNotProveTranslationOrAuthorizeAnUnrelatedService() = runTest {
         val translator = ClausePrefixTranslator()
         val speechOnly = ProviderConfig(cloudApiKey = "unit-test", translationBackend = TranslationBackend.OPENAI)

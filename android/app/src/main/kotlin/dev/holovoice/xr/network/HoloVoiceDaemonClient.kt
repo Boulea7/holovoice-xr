@@ -33,16 +33,27 @@ import java.util.concurrent.TimeUnit
  * Phone Companion `/ws/companion`, and unified 192-dim CAM++ enrollment sync.
  * Never hardcodes API keys, private IPs, or secrets.
  */
-class HoloVoiceDaemonClient(
+open class HoloVoiceDaemonClient(
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.SECONDS)
         .pingInterval(20, TimeUnit.SECONDS)
+        // Maps the NSC policy aliases (hv-lan-*-.local) used for private-IP LAN
+        // daemons back to their real addresses; all other hosts use the system DNS.
+        .dns(LanPolicyDns())
         .build(),
 ) {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     @Volatile
     private var activeSocket: WebSocket? = null
+
+    /**
+     * Applies the LAN cleartext policy-alias rewrite at the OkHttp boundary. The
+     * stored/configured daemon URL keeps the real address (used for display, QR and
+     * credential-origin keying); only the wire request host is aliased when the
+     * network security config would otherwise reject a private IP literal.
+     */
+    private fun wireUrl(url: String): String = LanEndpoints.rewriteCleartextLanUrl(url)
 
     fun connectWebSocket(
         config: ProviderConfig,
@@ -61,7 +72,7 @@ class HoloVoiceDaemonClient(
             sourceRole = if (config.provider == ProviderKind.PHONE_COMPANION) "interlocutor_mic" else sourceRole,
             token = config.pairingToken,
         )
-        val builder = Request.Builder().url(wsUrl)
+        val builder = Request.Builder().url(wireUrl(wsUrl))
         if (config.pairingToken.isNotBlank()) {
             builder.header("Authorization", "Bearer ${config.pairingToken.trim()}")
         }
@@ -119,6 +130,16 @@ class HoloVoiceDaemonClient(
         return ws.send(HoloVoiceProtocol.encodeSpeakerRename(speakerId, newName))
     }
 
+    /**
+     * Propagates a two-speaker merge to the daemon over the `speaker.merge` WS
+     * control frame (contract A-T15). The daemon runs registry.Merge, records the
+     * merge, reattributes segments and rebroadcasts `speaker.update`.
+     */
+    open fun sendSpeakerMerge(sourceId: String, targetId: String): Boolean {
+        val ws = activeSocket ?: return false
+        return ws.send(HoloVoiceProtocol.encodeSpeakerMerge(sourceId, targetId))
+    }
+
     fun sendProviderSelect(provider: ProviderKind, targetLang: String, bilingual: Boolean): Boolean {
         val ws = activeSocket ?: return false
         return ws.send(HoloVoiceProtocol.encodeProviderSelect(provider, targetLang, bilingual))
@@ -133,7 +154,7 @@ class HoloVoiceDaemonClient(
         withContext(Dispatchers.IO) {
             runCatching {
                 val url = toHttpUrl(config.daemonUrl, "/api/v1/health")
-                val req = Request.Builder().url(url).applyAuth(config).get().build()
+                val req = Request.Builder().url(wireUrl(url)).applyAuth(config).get().build()
                 httpClient.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) return@use null
                     val body = resp.body?.string() ?: return@use null
@@ -147,7 +168,7 @@ class HoloVoiceDaemonClient(
             runCatching {
                 val url = toHttpUrl(daemonUrl, "/api/v1/pair/claim")
                 val payload = HoloVoiceProtocol.encodePairClaimRequest(code).toRequestBody(jsonMediaType)
-                val req = Request.Builder().url(url).post(payload).build()
+                val req = Request.Builder().url(wireUrl(url)).post(payload).build()
                 httpClient.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) return@use null
                     val body = resp.body?.string() ?: return@use null
@@ -161,7 +182,7 @@ class HoloVoiceDaemonClient(
             runCatching {
                 val url = toHttpUrl(config.daemonUrl, "/api/v1/pair/start")
                 val req = Request.Builder()
-                    .url(url)
+                    .url(wireUrl(url))
                     .applyAuth(config)
                     .post("{}".toRequestBody(jsonMediaType))
                     .build()
@@ -188,7 +209,7 @@ class HoloVoiceDaemonClient(
                 translationEndpoint = config.translationEndpoint,
                 translationModel = config.translationModel,
             ).toRequestBody(jsonMediaType)
-            val req = Request.Builder().url(url).applyAuth(config).patch(body).build()
+            val req = Request.Builder().url(wireUrl(url)).applyAuth(config).patch(body).build()
             httpClient.newCall(req).execute().use { it.isSuccessful }
         }.getOrDefault(false)
     }
@@ -211,7 +232,7 @@ class HoloVoiceDaemonClient(
                 pcmBase64 = pcmB64,
                 embedding = embedding,
             ).toRequestBody(jsonMediaType)
-            val req = Request.Builder().url(url).applyAuth(config).post(payload).build()
+            val req = Request.Builder().url(wireUrl(url)).applyAuth(config).post(payload).build()
             httpClient.newCall(req).execute().use { it.isSuccessful }
         }.getOrDefault(false)
     }
@@ -221,7 +242,7 @@ class HoloVoiceDaemonClient(
             runCatching {
                 val url = toHttpUrl(config.daemonUrl, "/api/v1/speakers/$speakerId")
                 val payload = """{"name":"${name.replace("\"", "\\\"")}"}""".toRequestBody(jsonMediaType)
-                val req = Request.Builder().url(url).applyAuth(config).patch(payload).build()
+                val req = Request.Builder().url(wireUrl(url)).applyAuth(config).patch(payload).build()
                 httpClient.newCall(req).execute().use { it.isSuccessful }
             }.getOrDefault(false)
         }
@@ -234,7 +255,26 @@ class HoloVoiceDaemonClient(
         runCatching {
             val url = toHttpUrl(config.daemonUrl, "/api/v1/speakers/$speakerId/anchor")
             val payload = HoloVoiceProtocol.encodeSpeakerAnchor(speakerId, anchor).toRequestBody(jsonMediaType)
-            val req = Request.Builder().url(url).applyAuth(config).post(payload).build()
+            val req = Request.Builder().url(wireUrl(url)).applyAuth(config).post(payload).build()
+            httpClient.newCall(req).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
+    }
+
+    /**
+     * HTTP fallback for [sendSpeakerMerge] on Mac/LAN tiers where the control
+     * socket may not carry the frame; mirrors `POST /api/v1/speakers/:id/merge`
+     * with `{"target_id":"..."}` (contract A-T15).
+     */
+    suspend fun postSpeakerMerge(
+        config: ProviderConfig,
+        sourceId: String,
+        targetId: String,
+    ): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val url = toHttpUrl(config.daemonUrl, "/api/v1/speakers/$sourceId/merge")
+            val escapedTarget = targetId.replace("\\", "\\\\").replace("\"", "\\\"")
+            val payload = """{"target_id":"$escapedTarget"}""".toRequestBody(jsonMediaType)
+            val req = Request.Builder().url(wireUrl(url)).applyAuth(config).post(payload).build()
             httpClient.newCall(req).execute().use { it.isSuccessful }
         }.getOrDefault(false)
     }

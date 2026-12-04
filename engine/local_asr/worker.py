@@ -27,13 +27,14 @@ import concurrent.futures
 import io
 import json
 import os
+import re
 import socketserver
 import threading
 import time
 import urllib.request
 import uuid
 import wave
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -74,11 +75,67 @@ def encode_multipart_wav(wav_bytes: bytes, fields: Optional[Dict[str, str]] = No
     return bytes(parts), f"multipart/form-data; boundary={boundary}"
 
 
+# Stable non-speech event ids shared with the Android SenseVoiceTags vocabulary
+# and the Go hub.NormalizeEventIDs (contract C-T24). SenseVoice emits raw tags
+# such as <|Laughter|>/<|Applause|>/<|BGM|>; sherpa-onnx exposes them separately
+# as res.event, and older builds may only embed them in res.text.
+STABLE_EVENT_IDS = (
+    "laughter",
+    "applause",
+    "music",
+    "cough",
+    "cry",
+    "breath",
+    "audio_event",
+    "other",
+)
+_EVENT_ALIASES = {
+    "bgm": "music",
+    "aed": "audio_event",
+    "event_unk": "other",
+}
+
+
+def normalize_event_id(raw: Optional[str]) -> str:
+    """Map one raw SenseVoice event token to a stable id; "" when not a badge."""
+    if not raw:
+        return ""
+    token = raw.strip().lower()
+    if token.startswith("<|") and token.endswith("|>"):
+        token = token[2:-2].strip().lower()
+    if token in STABLE_EVENT_IDS:
+        return token
+    return _EVENT_ALIASES.get(token, "")
+
+
+def normalize_event_ids(values: Sequence[Optional[str]]) -> List[str]:
+    """Normalize and de-duplicate event tokens preserving first-seen order."""
+    seen = set()
+    out: List[str] = []
+    for value in values:
+        event_id = normalize_event_id(value)
+        if event_id and event_id not in seen:
+            seen.add(event_id)
+            out.append(event_id)
+    return out
+
+
+_SENSEVOICE_TAG_RE = re.compile(r"<\|([^|]+)\|>")
+
+
+def extract_embedded_event_tags(text: str) -> List[str]:
+    """Return raw inner tokens of SenseVoice tags embedded in recognition text."""
+    if not text:
+        return []
+    return [match.group(1).strip() for match in _SENSEVOICE_TAG_RE.finditer(text)]
+
+
 @dataclass
 class RecognitionResult:
     text: str
     lang: str = "en"
     emotion: str = ""
+    events: List[str] = field(default_factory=list)
     confidence: float = 0.90
     is_final: bool = True
 
@@ -440,13 +497,21 @@ class SherpaOnnxBackend(ASRBackend):
             res = stream.result
             lang = getattr(res, "lang", "") or ""
             emotion = getattr(res, "emotion", "") or ""
+            raw_event = getattr(res, "event", "") or ""
             text = (res.text or "").strip()
             clean_lang = lang.lstrip("<|").rstrip("|>").lower() or detect_script_lang(text)
             clean_emotion = emotion.lstrip("<|").rstrip("|>").lower()
+            events = normalize_event_ids([raw_event])
+            # Defensive fallback: some builds only carry the tags inside the text.
+            if not events:
+                embedded = extract_embedded_event_tags(text)
+                if embedded:
+                    events = normalize_event_ids(embedded)
             return RecognitionResult(
                 text=text,
                 lang=clean_lang,
                 emotion=clean_emotion,
+                events=events,
                 confidence=0.93,
                 is_final=True,
             )
@@ -769,6 +834,7 @@ class LocalASRProcessor:
                     "text": rec.text,
                     "lang": rec.lang,
                     "emotion": rec.emotion,
+                    "events": rec.events,
                     "is_final": utt.is_final,
                     "confidence": round(min(rec.confidence, decision.confidence), 2),
                     "speaker_id": decision.speaker_id,

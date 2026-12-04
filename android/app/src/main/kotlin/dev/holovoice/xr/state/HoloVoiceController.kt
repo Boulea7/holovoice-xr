@@ -6,9 +6,14 @@ import android.content.Context
 import android.net.Uri
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
+import dev.holovoice.xr.asr.AsrLanguage
+import dev.holovoice.xr.asr.AsrRecognitionSettings
 import dev.holovoice.xr.asr.OnDeviceSpeechEngine
+import dev.holovoice.xr.audio.AudioFocusGate
 import dev.holovoice.xr.audio.HeadsetMicrophone
 import dev.holovoice.xr.audio.HoloVoiceAudioService
+import dev.holovoice.xr.audio.MicCoexistenceEvent
+import dev.holovoice.xr.audio.MicCoexistenceMachine
 import dev.holovoice.xr.audio.PcmAudioStreamer
 import dev.holovoice.xr.audio.PcmReplayRingBuffer
 import dev.holovoice.xr.diarize.SpeakerClusteringEngine
@@ -57,6 +62,7 @@ import kotlinx.coroutines.launch
 import dev.holovoice.xr.platform.LaunchActivity
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 
 /**
  * Shared stateful production controller for HoloVoice XR on PICO Space Pro (Android 16 ARM64):
@@ -96,11 +102,20 @@ class HoloVoiceController(
     private var exportDraft: TranscriptDocument? = null
     @Volatile private var stopDrain: CompletableDeferred<Unit>? = null
     private var voiceprintStore: VoiceprintStore? = null
+    private var onboardingStore: OnboardingGuideStore? = null
+    private var appearanceStore: CaptionAppearanceStore? = null
+    private var bookmarkStore: BookmarkStore? = null
+    private var recognitionStore: RecognitionPreferencesStore? = null
+    private var historyStore: TranscriptHistoryStore? = null
+    private val onboardingMachine = OnboardingGuideMachine()
     private var mdnsDiscovery: MdnsDaemonDiscovery? = null
     private var initialized = false
     private enum class MicrophoneAction { CAPTIONS, ENROLLMENT }
     private var pendingMicAction: MicrophoneAction? = null
     private val headsetMicrophone = HeadsetMicrophone()
+    // T14 mic occupancy/focus/preemption state machine + Android audio-focus gate.
+    private val micCoexistence = MicCoexistenceMachine()
+    private val audioFocusGate = AudioFocusGate()
     @Volatile private var enrollmentGeneration = 0L
     @Volatile private var daemonConnected = false
     @Volatile private var sessionGeneration = 0L
@@ -210,12 +225,14 @@ class HoloVoiceController(
                         isFinal = true,
                         confidence = (final.confidence * 0.6f + classification.confidence * 0.4f).coerceIn(0.55f, 0.99f),
                         emotion = final.emotion,
+                        events = final.events,
                         startMs = final.startMs,
                         endMs = final.endMs,
                         computeTier = if (isPhoneCompanionAudio) ComputeTier.PHONE_COMPANION else ComputeTier.ON_DEVICE_OFFLINE,
                         sourceRole = if (isPhoneCompanionAudio) "interlocutor_mic" else "wearer_mic",
                     )
                     _state.update { machine.ingestCaption(it, seg) }
+                    persistHistoryAsync()
                     scheduleTranslationIfNeeded(seg)
                 }
 
@@ -234,8 +251,28 @@ class HoloVoiceController(
 
         val store = VoiceprintStore(appCtx)
         voiceprintStore = store
+        val guideStore = OnboardingGuideStore(appCtx)
+        onboardingStore = guideStore
+        val appearanceStore = CaptionAppearanceStore(appCtx)
+        this.appearanceStore = appearanceStore
+        val bookmarkStore = BookmarkStore(appCtx)
+        this.bookmarkStore = bookmarkStore
+        val recognitionStore = RecognitionPreferencesStore(appCtx)
+        this.recognitionStore = recognitionStore
+        val historyStore = TranscriptHistoryStore(appCtx)
+        this.historyStore = historyStore
         val savedSpeakers = store.loadSpeakers()
         val savedConfig = HoloVoiceConfigStore.load(appCtx)
+        val savedRecognition = recognitionStore.load()
+        // T17: restore durable transcript history under the idempotent hist: namespace so the
+        // engine's per-process utterance counter cannot overwrite restored rows.
+        val restoredHistory = TranscriptHistoryNamespace.restore(historyStore.load())
+        val savedBookmarks = bookmarkStore.load().map { bookmark ->
+            bookmark.copy(
+                segmentId = TranscriptHistoryNamespace.rewriteId(bookmark.segmentId),
+                utteranceId = TranscriptHistoryNamespace.rewriteId(bookmark.utteranceId),
+            )
+        }
 
         val micGranted = ContextCompat.checkSelfPermission(appCtx, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
@@ -249,6 +286,15 @@ class HoloVoiceController(
             micPermissionGranted = micGranted,
             cameraPermissionGranted = cameraGranted,
             phoneCompanionEndpoint = phoneCompanionReceiver.endpointUrl,
+            onboarding = onboardingMachine.forFirstLaunch(
+                completedBefore = guideStore.isCompleted(),
+                micGranted = micGranted,
+                cameraGranted = cameraGranted,
+            ),
+            appearance = appearanceStore.load(),
+            bookmarks = savedBookmarks,
+            recognition = savedRecognition,
+            segments = restoredHistory,
         )
 
         refreshOnDeviceModels()
@@ -259,6 +305,10 @@ class HoloVoiceController(
     fun onPermissionsUpdated(micGranted: Boolean, cameraGranted: Boolean) {
         val wasMicGranted = _state.value.micPermissionGranted
         _state.update { machine.updatePermissions(it, micGranted, cameraGranted) }
+        // T09: keep the three-step guide and its denied-recovery state in sync with live permissions.
+        _state.update {
+            it.copy(onboarding = onboardingMachine.onPermissions(it.onboarding, micGranted, cameraGranted))
+        }
         if (!micGranted && wasMicGranted) {
             if (_state.value.voiceprintModal.stage == VoiceprintStage.RECORDING) {
                 failEnrollment(RuntimeStrings.enrollNeedsMicPermission())
@@ -267,6 +317,78 @@ class HoloVoiceController(
         } else if (micGranted && !wasMicGranted && pendingMicAction != null) {
             onMicrophonePermissionResult(true)
         }
+    }
+
+    // ---- T09 first-launch three-step guide ----
+
+    fun skipOnboardingCamera() {
+        _state.update { it.copy(onboarding = onboardingMachine.skipCamera(it.onboarding)) }
+    }
+
+    fun advanceOnboarding() {
+        _state.update { it.copy(onboarding = onboardingMachine.next(it.onboarding)) }
+    }
+
+    /**
+     * Completes the guide and persists the choice. When [startCaptionsAfter] is true (the final
+     * Start CTA) the caption session begins immediately; otherwise the user lands on the welcome
+     * surface, which keeps the prominent microphone recovery card while permission is missing.
+     */
+    fun finishOnboarding(startCaptionsAfter: Boolean) {
+        onboardingStore?.markCompleted()
+        _state.update { it.copy(onboarding = onboardingMachine.finish(it.onboarding)) }
+        if (startCaptionsAfter) {
+            startCaptions(LaunchActivity::requestMicrophonePermission)
+        }
+    }
+
+    // ---- T11 caption appearance & accessibility ----
+
+    /** Updates one or more appearance fields, clamps at the model boundary and persists. */
+    fun updateAppearance(transform: (dev.holovoice.xr.ui.CaptionAppearanceSettings) -> dev.holovoice.xr.ui.CaptionAppearanceSettings) {
+        val next = transform(_state.value.appearance).clamped()
+        _state.update { it.copy(appearance = next) }
+        appearanceStore?.save(next)
+    }
+
+    // ---- T17 recognition language, hotword vocabulary and transcript history ----
+
+    /** Sets the explicit on-device recognition language (AsrLanguage wire id; `auto` restores LangID). */
+    fun setRecognitionLanguage(wire: String) {
+        val normalized = AsrLanguage.fromWire(wire).wireId
+        val next = _state.value.recognition.copy(languageWire = normalized)
+        _state.update { it.copy(recognition = next) }
+        recognitionStore?.save(next)
+        applyRecognitionSettings(next)
+    }
+
+    /** Saves the hotword/terminology list; terms are trimmed, de-duplicated and bounded by C's normalizer. */
+    fun saveHotwords(terms: List<String>) {
+        val normalized = AsrRecognitionSettings(hotwords = terms).normalizedHotwords()
+        val next = _state.value.recognition.copy(hotwords = normalized)
+        _state.update { it.copy(recognition = next) }
+        recognitionStore?.save(next)
+        applyRecognitionSettings(next)
+    }
+
+    private fun recognitionSettings(prefs: RecognitionPreferences): AsrRecognitionSettings =
+        AsrRecognitionSettings(
+            language = AsrLanguage.fromWire(prefs.languageWire),
+            hotwords = prefs.hotwords,
+        )
+
+    /** Pushes language/hotword changes to the T24 engine (rebuilds recognizers on its JNI worker). */
+    private fun applyRecognitionSettings(prefs: RecognitionPreferences) {
+        val ctx = appContext ?: return
+        val file = File(ctx.filesDir, RecognitionPreferencesStore.HOTWORDS_FILE_NAME)
+        onDeviceEngine.configureHotwordsFile(file)
+        onDeviceEngine.updateRecognitionSettings(recognitionSettings(prefs))
+    }
+
+    /** Persists the current finalized transcript asynchronously (atomic JSON file write). */
+    private fun persistHistoryAsync() {
+        val snapshot = _state.value.segments
+        scope.launch(Dispatchers.IO) { historyStore?.save(snapshot) }
     }
 
     fun onMicrophonePermissionResult(granted: Boolean) {
@@ -308,7 +430,13 @@ class HoloVoiceController(
             )
         }
         if (!pack.status.ready) return
-        onDeviceEngine.initialize(pack) { ok, message ->
+        val recognition = _state.value.recognition
+        val hotwordsFile = File(ctx.filesDir, RecognitionPreferencesStore.HOTWORDS_FILE_NAME)
+        onDeviceEngine.initialize(
+            pack = pack,
+            settings = recognitionSettings(recognition),
+            hotwordsFile = hotwordsFile,
+        ) { ok, message ->
             scope.launch {
                 val offline = _state.value.activeComputeTier == ComputeTier.ON_DEVICE_OFFLINE
                 _state.update { cur ->
@@ -383,16 +511,31 @@ class HoloVoiceController(
 
     fun refreshPhoneCompanionPairingUrl() {
         val cfg = _state.value.providerConfig
+        val discoveredUrls = _state.value.discoveredDaemons.map { it.url }
         scope.launch {
-            val page = HoloVoiceDaemonClient.phoneBrowserPage(cfg.daemonUrl)
-            val code = if (page != null) daemonClient.requestPairingCode(cfg) else null
-            val webUrl = if (page != null && code != null) {
-                "${page}?code=${android.net.Uri.encode(code)}".takeIf { it.toByteArray().size <= 134 }
-            } else null
+            // T13: the QR must carry a phone-reachable address, never the default loopback.
+            // A configured HTTPS daemon keeps the secure-context companion page; otherwise the
+            // T03 LanAddressProbe resolves a real LAN base (configured -> mDNS -> local NIC).
+            val configuredHttpsPage = HoloVoiceDaemonClient.phoneBrowserPage(cfg.daemonUrl)
+            val resolution = PairingQrPlanner.resolve(
+                configuredDaemonUrl = cfg.daemonUrl,
+                discoveredDaemonUrls = discoveredUrls,
+                configuredHttpsPage = configuredHttpsPage,
+            )
+            val healthReachable = resolution.baseUrl?.takeIf { !resolution.viaHttpsConfigured }?.let { base ->
+                daemonClient.fetchHealth(cfg.copy(daemonUrl = base)) != null
+            } ?: false
+            val codeConfig = if (resolution.baseUrl != null) cfg.copy(daemonUrl = resolution.baseUrl) else cfg
+            val code = daemonClient.requestPairingCode(codeConfig)
+            val qrContent = PairingQrPlanner.qrContent(resolution.pageUrl, code)
+            val qrState = PairingQrPlanner.state(resolution, qrContent, healthReachable)
             _state.update { cur ->
                 if (cur.providerConfig.daemonUrl != cfg.daemonUrl) cur
-                else cur.copy(phoneCompanionEndpoint = phoneCompanionReceiver.endpointUrl,
-                    phoneCompanionPairingUrl = webUrl)
+                else cur.copy(
+                    phoneCompanionEndpoint = phoneCompanionReceiver.endpointUrl,
+                    phoneCompanionPairingUrl = qrContent,
+                    pairingQr = qrState,
+                )
             }
         }
     }
@@ -531,6 +674,11 @@ class HoloVoiceController(
             onEvent = { event ->
                 if (generation != sessionGeneration || !_state.value.sessionRequested) return@connectWebSocket
                 _state.update { cur -> machine.applyServerEvent(cur, event) }
+                if (event is HoloVoiceProtocol.ServerEvent.CaptionUpdate ||
+                    event is HoloVoiceProtocol.ServerEvent.Snapshot
+                ) {
+                    persistHistoryAsync()
+                }
                 if (event is HoloVoiceProtocol.ServerEvent.CaptionUpdate && event.segment.translation.isNullOrBlank()) {
                     scheduleTranslationIfNeeded(event.segment)
                 }
@@ -642,6 +790,7 @@ class HoloVoiceController(
                 onCaption = { segment ->
                     if (generation != sessionGeneration || !_state.value.sessionRequested) return@connect
                     _state.update { cur -> machine.ingestCaption(cur, segment) }
+                    persistHistoryAsync()
                     scheduleTranslationIfNeeded(segment)
                 },
                 onDisconnected = { reason ->
@@ -740,6 +889,30 @@ class HoloVoiceController(
                     },
                     onError = ::failed,
                 )
+                // T14: publish occupancy and request audio focus so preemption/recovery reaches
+                // the mic capsule and the pure coexistence state machine.
+                micCoexistence.reduce(
+                    MicCoexistenceEvent.CaptureStarted(
+                        enrollmentOnly = capture.enrollmentOnly,
+                        sourceModeWire = cur.providerConfig.audioSourceMode.wireId,
+                    ),
+                )
+                pushMicStatus()
+                audioFocusGate.request(
+                    context = ctx,
+                    onLossTransient = {
+                        micCoexistence.reduce(MicCoexistenceEvent.FocusLossTransient)
+                        pushMicStatus()
+                    },
+                    onLoss = {
+                        micCoexistence.reduce(MicCoexistenceEvent.FocusLoss)
+                        pushMicStatus()
+                    },
+                    onGain = {
+                        micCoexistence.reduce(MicCoexistenceEvent.FocusRegained)
+                        pushMicStatus()
+                    },
+                )
             }
         }
     }
@@ -748,8 +921,18 @@ class HoloVoiceController(
     private fun stopAudioCapture(enrollmentOnly: Boolean = false) {
         if (!headsetMicrophone.release(enrollmentOnly)) return
         audioStreamer.stop()
-        appContext?.let { HoloVoiceAudioService.stop(it) }
+        appContext?.let {
+            HoloVoiceAudioService.stop(it)
+            audioFocusGate.abandon(it)
+        }
+        micCoexistence.reduce(MicCoexistenceEvent.CaptureStopped)
+        pushMicStatus()
         if (_state.value.micStreaming) _state.update { machine.setMicStreaming(it, false) }
+    }
+
+    private fun pushMicStatus() {
+        val status = micCoexistence.status
+        _state.update { it.copy(micStatus = status) }
     }
 
     private fun handleAudioChunk(chunk: PcmAudioStreamer.AudioChunk, enrollmentOnly: Boolean, generation: Long) {
@@ -864,6 +1047,7 @@ class HoloVoiceController(
                 connectionStatus = ConnectionStatus.IDLE, statusBanner = null,
                 vadActive = false, vadEnergy = 0f)
         }
+        if (userRequested) persistHistoryAsync()
         closeSessionInputs(drain)
     }
 
@@ -973,6 +1157,20 @@ class HoloVoiceController(
         _state.update { machine.toggleGalgameBacklog(it) }
     }
 
+    /**
+     * T16 — pin/unpin a quote from the galgame frame or backlog. A rolling partial is resolved
+     * to its locked final by utterance id so the bookmark key matches the persisted transcript row.
+     * The updated record list is persisted asynchronously by [BookmarkStore].
+     */
+    fun toggleBookmarkSegment(segment: CaptionSegment) {
+        val canonical = _state.value.segments
+            .lastOrNull { it.utteranceId == segment.utteranceId && it.isFinal }
+            ?: segment
+        _state.update { machine.toggleBookmark(it, canonical) }
+        val snapshot = _state.value.bookmarks
+        scope.launch(Dispatchers.IO) { bookmarkStore?.save(snapshot) }
+    }
+
     // ---- Feishu Calm Mode ----
 
     fun toggleTranscriptDrawer() {
@@ -1027,6 +1225,40 @@ class HoloVoiceController(
 
     fun cancelRenameSpeaker() {
         _state.update { machine.cancelRenameSpeaker(it) }
+    }
+
+    // ---- T15 caption editing & speaker management ----
+
+    /** Persists a user text correction for a finalized caption segment. */
+    fun editCaptionText(segmentId: String, newText: String) {
+        _state.update { machine.editSegmentText(it, segmentId, newText) }
+        persistHistoryAsync()
+    }
+
+    /** Changes a speaker's display color and persists the roster. */
+    fun setSpeakerColor(speakerId: String, colorHex: String) {
+        _state.update { machine.setSpeakerColor(it, speakerId, colorHex) }
+        persistSpeakersAsync()
+    }
+
+    /**
+     * Merges [sourceId] into [targetId] locally (segments/partials/bookmarks/profiles) and
+     * persists. The merge is also propagated to the Mac/LAN daemon via the `speaker.merge`
+     * WS frame (contract A-T15); on the MAC_LAN tier the HTTP merge route is used as a
+     * fallback, mirroring speaker rename. The local merge is authoritative on the headset
+     * and survives restart via VoiceprintStore/TranscriptHistoryStore even when no daemon
+     * socket is connected.
+     */
+    fun mergeSpeakers(sourceId: String, targetId: String) {
+        _state.update { machine.mergeSpeakers(it, sourceId, targetId) }
+        persistSpeakersAsync()
+        persistHistoryAsync()
+        daemonClient.sendSpeakerMerge(sourceId, targetId)
+        if (_state.value.activeComputeTier == ComputeTier.MAC_LAN) {
+            scope.launch {
+                daemonClient.postSpeakerMerge(_state.value.providerConfig, sourceId, targetId)
+            }
+        }
     }
 
     fun exportTranscript(format: ExportFormat) {

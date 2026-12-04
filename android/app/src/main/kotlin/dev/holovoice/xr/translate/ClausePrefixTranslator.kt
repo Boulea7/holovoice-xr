@@ -206,7 +206,7 @@ class ClausePrefixTranslator(
                         available?.any { row ->
                             val model = (row as? JsonObject)?.get("id") as? JsonPrimitive
                             val id = model?.contentOrNull
-                            id == req.model || (':' !in req.model.substringAfterLast('/') && id == "${req.model}:latest")
+                            id != null && modelIdMatches(req.model, id)
                         } == true
                     }
                 }.getOrDefault(false)
@@ -409,6 +409,27 @@ class ClausePrefixTranslator(
 
         internal fun validEndpoint(value: String): Boolean =
             value.trim().toHttpUrlOrNull()?.let { it.username.isEmpty() && it.password.isEmpty() } == true
+
+        /**
+         * U03 / E-T29: matches a configured translation model against an id returned by an
+         * OpenAI-compatible `GET /v1/models` endpoint (Ollama, llama.cpp server, MLX, ...).
+         * Ollama lists tagged ids such as `llama3:latest`; the user may configure either the
+         * bare name `llama3` (implicit `:latest`) or the full `llama3:latest`. The default
+         * `:latest` tag is therefore applied symmetrically to both sides and comparison is
+         * trim/case-insensitive, so a reachable Ollama server is never reported offline due to
+         * tag or case normalization. Explicit non-latest tags (`llama3:8b`) still must match.
+         */
+        internal fun modelIdMatches(configured: String, listedId: String): Boolean {
+            val cfg = configured.trim()
+            val listed = listedId.trim()
+            if (cfg.isEmpty() || listed.isEmpty()) return false
+            if (cfg.equals(listed, ignoreCase = true)) return true
+            fun withDefaultLatestTag(id: String): String {
+                val namePart = id.substringAfterLast('/')
+                return if (':' in namePart) id else "$id:latest"
+            }
+            return withDefaultLatestTag(cfg).equals(withDefaultLatestTag(listed), ignoreCase = true)
+        }
 
         private const val MIN_TAIL_TRANSLATE_CHARS = 12
         private const val PARTIAL_THROTTLE_MS = 650L

@@ -45,6 +45,55 @@
     <string name="perm_camera_granted">相机追踪已就绪</string>
     <string name="perm_camera_optional_hint">未开相机时，注视钉选 WorldAnchor 与径向座次始终可用。</string>
 
+    <!-- T09 首启三步引导 -->
+    <string name="onboarding_step_indicator">第 %1$d 步，共 3 步</string>
+    <string name="onboarding_mic_title">启用麦克风</string>
+    <string name="onboarding_mic_body">实时字幕来自真实麦克风语音。稍后可在「语音与翻译」中选择端侧离线处理或你自己的 Mac/LAN 守护进程。</string>
+    <string name="onboarding_camera_title">相机用于说话人定位（可选）</string>
+    <string name="onboarding_camera_body">相机追踪人脸，让每张双语字幕卡落在说话人下方；画面只留在头显上。也可以跳过，改用注视钉选、径向座次或底部跟随。</string>
+    <string name="onboarding_ready_title">准备开始</string>
+    <string name="onboarding_ready_body">点击「开始字幕」后自然交谈即可。随时可用「字幕位置」切换人脸追踪、注视钉选、径向座次或底部跟随。</string>
+    <string name="onboarding_skip_camera">暂时跳过相机</string>
+    <string name="onboarding_next">下一步</string>
+    <string name="onboarding_explore">先看看界面</string>
+    <string name="onboarding_recovery_title">麦克风权限未开启</string>
+
+    <!-- T10 分组设置页 -->
+    <string name="settings_title">设置</string>
+    <string name="settings_back">返回设置分组</string>
+    <string name="settings_section_source">音源与后端</string>
+    <string name="settings_section_captions">字幕与翻译</string>
+    <string name="settings_section_voiceprint">声纹</string>
+    <string name="settings_section_phone">手机伴侣</string>
+    <string name="settings_section_window">窗口与全空间</string>
+    <string name="settings_section_privacy">权限与隐私</string>
+    <string name="settings_bilingual">双语翻译</string>
+    <string name="settings_voiceprint_enrolled">声纹已录入</string>
+    <string name="settings_voiceprint_not_enrolled">尚未录入声纹</string>
+    <string name="settings_phone_connected">手机麦克风已连接</string>
+    <string name="settings_privacy_policy">隐私与数据</string>
+    <string name="settings_privacy_title">隐私与数据说明</string>
+    <string name="settings_privacy_body">HoloVoice 采集麦克风音频用于实时转写；开启相机定位时采集相机画面用于人脸锚定卡片。端侧处理时音频与 192 维声纹均留在头显；Mac/LAN 与云端档位仅把音频发送到你配置的守护进程或服务商。声纹保存在应用私有存储，可在「我的声纹」中清除。导出通过系统文件选择器保存，由你掌控。完整托管隐私政策发布后将在此处链接。</string>
+
+    <!-- 集成契约 A-T09 / C-T23：应用内模型供给入口 -->
+    <string name="model_setup_download">在头显内下载模型</string>
+    <string name="settings_offline_models">离线模型</string>
+    <string name="settings_offline_models_ready">端侧模型已安装</string>
+    <string name="settings_offline_models_missing">模型未安装 · 点击下载并校验</string>
+    <!-- 契约 A-T10：完整中英双语隐私政策入口 -->
+    <string name="settings_privacy_full_policy">查看完整隐私政策</string>
+
+    <!-- T11 字幕外观与无障碍 -->
+    <string name="settings_appearance">字幕外观</string>
+    <string name="settings_appearance_hint">字号、对比、行距与说话人配色</string>
+    <string name="settings_font_size">字号</string>
+    <string name="settings_background_density">背景浓度</string>
+    <string name="settings_line_spacing">行距</string>
+    <string name="settings_high_contrast">高对比</string>
+    <string name="settings_reduce_motion">减弱动效</string>
+    <string name="settings_color_blind">色觉友好说话人配色</string>
+    <string name="settings_appearance_reset">恢复外观默认</string>
+
     <!-- 多模式 3D 说话人锚定 -->
     <string name="spatial_mr_title">实时字幕</string>
     <string name="anchor_mode_face">人脸追踪</string>
@@ -87,6 +136,21 @@
     <string name="galgame_pin_quote">收藏金句</string>
     <string name="galgame_quoted">已收藏</string>
     <string name="galgame_empty_backlog">暂无已定稿的发言记录。</string>
+    <string name="spatial_card_history">该说话人此前发言</string>
+
+    <!-- T16 演出框精简、书签持久化与收起的遥测 -->
+    <string name="galgame_bookmark_toggle">收藏或取消收藏这句</string>
+    <string name="galgame_metadata">字幕元数据</string>
+    <string name="galgame_metadata_title">字幕元数据</string>
+    <string name="galgame_metadata_empty">当前台词暂无遥测信息。</string>
+    <string name="telemetry_tier">算力来源</string>
+    <string name="telemetry_state">行状态</string>
+    <string name="telemetry_confidence">置信度</string>
+    <string name="telemetry_language_pair">语言对</string>
+    <string name="telemetry_azimuth">说话方位</string>
+    <string name="telemetry_anchor_source">锚定来源</string>
+    <string name="telemetry_emotion">情绪</string>
+    <string name="telemetry_events">声音事件</string>
 
     <!-- 飞书风格冷静纪要与独立窗口 -->
     <string name="feishu_title">实时双语会议纪要</string>
@@ -171,6 +235,74 @@
     <string name="companion_native_endpoint">原生麦克风客户端地址 %1$s</string>
     <string name="companion_use">使用手机麦克风</string>
     <string name="companion_receiver_start_hint">选择「使用手机麦克风」可启动头显接收器。</string>
+
+    <!-- T13 配对 QR 可信度：局域网基址、同网提示与可达状态 -->
+    <string name="companion_qr_same_wifi">手机与头显需连接同一 Wi-Fi 网络。</string>
+    <string name="companion_qr_address">二维码地址：%1$s</string>
+    <string name="companion_qr_ready_same">已就绪同网段局域网地址，可用手机相机或浏览器扫码。</string>
+    <string name="companion_qr_ready_unverified">二维码使用局域网地址，但同网检查尚未确认。若手机无法打开，请确认两台设备连接同一 Wi-Fi。</string>
+    <string name="companion_qr_https">使用已配置的 HTTPS 地址，手机浏览器在安全上下文中可使用麦克风。</string>
+    <string name="companion_qr_code_failed">未能获取二维码一次性配对码。请以「语音与翻译」中的六位配对码为主要配对方式。</string>
+    <string name="companion_qr_no_lan">未找到可达的局域网地址。请在「语音与翻译」填写守护地址并输入六位配对码。</string>
+    <string name="companion_enter_code">输入六位配对码</string>
+
+    <!-- T14 麦克风常驻状态胶囊与共存详情 -->
+    <string name="mic_capsule_title">麦克风状态</string>
+    <string name="mic_capsule_status">占用状态</string>
+    <string name="mic_capsule_source">输入源</string>
+    <string name="mic_capsule_idle">麦克风未开启</string>
+    <string name="mic_capsule_live">麦克风收音中</string>
+    <string name="mic_capsule_enrolling">声纹录入中</string>
+    <string name="mic_capsule_preempted">麦克风被占用</string>
+    <string name="mic_capsule_no_monitor">HoloVoice 仅采集语音用于字幕，绝不会把麦克风声音从头显扬声器播放，因此不会监听或回放你自己的声音。</string>
+    <string name="mic_capsule_sound_settings">系统声音设置</string>
+
+    <!-- T17 识别语种、热词、情绪/事件标签、剧本导出与分享 -->
+    <string name="settings_recognition">识别语种与热词</string>
+    <string name="settings_recognition_hint">手动指定端侧识别语言，或添加专名术语偏置</string>
+    <string name="recognition_language">识别语种</string>
+    <string name="recognition_auto">自动检测</string>
+    <string name="language_zh">中文</string>
+    <string name="language_en">English</string>
+    <string name="language_ja">日本語</string>
+    <string name="language_ko">한국어</string>
+    <string name="language_yue">粤语</string>
+    <string name="recognition_hotwords">热词 / 术语表</string>
+    <string name="recognition_hotwords_hint">每行一个词条（也可用逗号分隔）。最多 200 条，每条不超过 64 字符，用于让端侧识别更偏向人名与专业术语。</string>
+    <string name="recognition_hotwords_placeholder">例如：HoloVoice、PICO Space Pro、杨闯</string>
+    <string name="recognition_hotwords_count">已就绪 %1$d 个词条</string>
+    <string name="recognition_save">保存识别设置</string>
+    <string name="feishu_export_script">导出剧本</string>
+    <string name="export_share">分享…</string>
+    <string name="event_laughter">笑声</string>
+    <string name="event_applause">掌声</string>
+    <string name="event_music">音乐</string>
+    <string name="event_cough">咳嗽</string>
+    <string name="event_cry">哭声</string>
+    <string name="event_breath">呼吸</string>
+    <string name="event_audio_event">声音事件</string>
+    <string name="event_other">其他声音</string>
+    <string name="emotion_happy">开心</string>
+    <string name="emotion_sad">难过</string>
+    <string name="emotion_angry">生气</string>
+    <string name="emotion_disgusted">厌恶</string>
+    <string name="emotion_fearful">恐惧</string>
+    <string name="emotion_surprised">惊讶</string>
+    <string name="emotion_neutral">平静</string>
+
+    <!-- T15 字幕编辑与说话人管理 -->
+    <string name="feishu_edit">编辑</string>
+    <string name="feishu_speakers">说话人</string>
+    <string name="caption_edit_title">编辑这条字幕</string>
+    <string name="caption_edit_save">保存修改</string>
+    <string name="speaker_manage_title">管理说话人</string>
+    <string name="speaker_manage_hint">重命名、改色，或把聚类拆成多个轨道的同一个人合并。</string>
+    <string name="speaker_manage_rename">重命名</string>
+    <string name="speaker_manage_color">颜色</string>
+    <string name="speaker_manage_merge_into">合并到</string>
+    <string name="speaker_manage_merge_confirm">再次点击目标以确认合并。</string>
+    <string name="speaker_manage_self">本人</string>
+    <string name="speaker_manage_enrolled">已录入声纹</string>
     <string name="caption_direction_left">左侧</string>
     <string name="caption_direction_right">右侧</string>
     <string name="caption_direction_front">前方</string>

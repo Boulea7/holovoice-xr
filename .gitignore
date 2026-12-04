@@ -41,6 +41,8 @@ engine/local_asr/**/__pycache__/
 
 # Web
 web/node_modules/
+# Also matches the symlink used by linked worktrees to reuse the main checkout's deps.
+web/node_modules
 web/dist/
 web/.vite/
 
@@ -54,3 +56,8 @@ android/*.iml
 android/**/*.apk
 android/**/*.aab
 android/.vibelab/
+
+# HoloVoice release signing secrets (E-T05)
+android/keystore.properties
+*.jks
+*.keystore

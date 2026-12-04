@@ -9,6 +9,8 @@ import dev.holovoice.xr.model.SpatialAnchor3D
 import dev.holovoice.xr.model.TranslationBackend
 import dev.holovoice.xr.network.HoloVoiceDaemonClient
 import dev.holovoice.xr.protocol.HoloVoiceProtocol
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -192,5 +194,33 @@ class HoloVoiceProtocolTest {
         ring.append(byteArrayOf(9, 10, 11, 12))
         assertEquals(8, ring.sizeBytes())
         assertArrayEquals(byteArrayOf(5, 6, 7, 8, 9, 10, 11, 12), ring.snapshotBytes())
+    }
+
+    @Test
+    fun parsesEventsArrayLegacySingleEventAndRawSenseVoiceTags() {
+        fun eventsOf(json: String): List<String> =
+            HoloVoiceProtocol.parseEvents(Json.parseToJsonElement(json).jsonObject)
+
+        assertEquals(
+            listOf("laughter", "applause", "music"),
+            eventsOf("""{"events":["laughter","applause","music"]}"""),
+        )
+        // Legacy single `event` field carrying a raw SenseVoice tag is normalized.
+        assertEquals(listOf("applause"), eventsOf("""{"event":"<|Applause|>"}"""))
+        // Stable ids pass through; raw aliases normalize; duplicates collapse in order.
+        assertEquals(
+            listOf("laughter", "audio_event", "music", "other"),
+            eventsOf("""{"events":["laughter","aed","bgm","event_unk","laughter"]}"""),
+        )
+        // Missing or empty event vocabulary yields an empty list, never null.
+        assertEquals(emptyList<String>(), eventsOf("{}"))
+        assertEquals(emptyList<String>(), eventsOf("""{"events":[]}"""))
+        assertEquals(emptyList<String>(), eventsOf("""{"events":["  ",""]}"""))
+
+        // Full caption frame maps the array onto CaptionSegment.events for the T17 UI.
+        val frame = """{"type":"caption.final","segment":{"text":"哈哈","events":["laughter","cough"]}}"""
+        val update = HoloVoiceProtocol.parseServerEvent(frame) as? HoloVoiceProtocol.ServerEvent.CaptionUpdate
+        assertNotNull(update)
+        assertEquals(listOf("laughter", "cough"), update!!.segment.events)
     }
 }

@@ -37,6 +37,9 @@ class SpatialAnchoringCoordinator(
     private val _detectedFaceCount = MutableStateFlow(0)
     val detectedFaceCount: StateFlow<Int> = _detectedFaceCount.asStateFlow()
 
+    // T02: speakerId <-> faceTrackId registry with TTL eviction and the 4-card cap.
+    private val speakerAnchorMapper = SpeakerAnchorMapper()
+
     val livePoseState: StateFlow<LiveSpatialPoseState> = trackingBridge.poseState
 
     private var appContext: Context? = null
@@ -201,29 +204,65 @@ class SpatialAnchoringCoordinator(
         }
 
         val curState = controller.state.value
-        val activeInterlocutor = curState.activeInterlocutors.firstOrNull { it.active }
-            ?: curState.activeInterlocutors.lastOrNull()
-            ?: return
+        val captionSpeakerIds = curState.activeInterlocutors
+            .filter { curState.latestCaptionForSpeaker(it.id) != null }
+            .map { it.id }
 
-        val matchedTrackId = anchorEngine.lipVadCorrelator.resolveLockedFaceTrack(
-            speakerId = activeInterlocutor.id,
+        // T02: resolve every active speaker to a distinct face track, keep the mapping stable
+        // across frames (TTL + cap 4), and update each speaker's own cranium anchor so the Full
+        // Stage can show one galgame card per person at their projected position.
+        val resolved = anchorEngine.lipVadCorrelator.resolveAllLockedFaceTracks(
+            speakerIds = captionSpeakerIds,
             nowMs = nowMs,
         )
-        val chosenTrack = tracks.firstOrNull { it.faceTrackId == matchedTrackId }
-            ?: tracks.maxByOrNull { it.jawOpenEnergy * 0.6f + it.confidence * 0.4f }
-            ?: return
+        val mappings = speakerAnchorMapper.update(resolved, nowMs)
 
-        val anchor = anchorEngine.anchorFromCraniumTrack(
-            speakerId = activeInterlocutor.id,
-            track = chosenTrack,
-            fallbackViewerYawDeg = curState.viewerYawDeg,
-            fallbackViewerPitchDeg = curState.viewerPitchDeg,
-        )
-        controller.applyTrackedFaceAnchor(
-            speakerId = activeInterlocutor.id,
-            anchor = anchor,
-            faceTrackId = chosenTrack.faceTrackId,
-        )
+        var appliedMappedAnchor = false
+        mappings.forEach { mapping ->
+            val track = tracks.firstOrNull { it.faceTrackId == mapping.faceTrackId } ?: return@forEach
+            if (curState.speakers.none { it.id == mapping.speakerId }) return@forEach
+            val anchor = anchorEngine.anchorFromCraniumTrack(
+                speakerId = mapping.speakerId,
+                track = track,
+                fallbackViewerYawDeg = curState.viewerYawDeg,
+                fallbackViewerPitchDeg = curState.viewerPitchDeg,
+            )
+            controller.applyTrackedFaceAnchor(
+                speakerId = mapping.speakerId,
+                anchor = anchor,
+                faceTrackId = track.faceTrackId,
+            )
+            appliedMappedAnchor = true
+        }
+
+        // Before any audio-visual lock exists (or the mapped face left this frame), keep the
+        // original single-active-speaker heuristic so the first visible face still gets a live
+        // anchor. Real tracking only — no demo actors or synthetic positions.
+        if (!appliedMappedAnchor) {
+            val activeInterlocutor = curState.activeInterlocutors.firstOrNull { it.active }
+                ?: curState.activeInterlocutors.lastOrNull()
+                ?: return
+
+            val matchedTrackId = anchorEngine.lipVadCorrelator.resolveLockedFaceTrack(
+                speakerId = activeInterlocutor.id,
+                nowMs = nowMs,
+            )
+            val chosenTrack = tracks.firstOrNull { it.faceTrackId == matchedTrackId }
+                ?: tracks.maxByOrNull { it.jawOpenEnergy * 0.6f + it.confidence * 0.4f }
+                ?: return
+
+            val anchor = anchorEngine.anchorFromCraniumTrack(
+                speakerId = activeInterlocutor.id,
+                track = chosenTrack,
+                fallbackViewerYawDeg = curState.viewerYawDeg,
+                fallbackViewerPitchDeg = curState.viewerPitchDeg,
+            )
+            controller.applyTrackedFaceAnchor(
+                speakerId = activeInterlocutor.id,
+                anchor = anchor,
+                faceTrackId = chosenTrack.faceTrackId,
+            )
+        }
     }
 
     companion object {

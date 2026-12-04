@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  HoloVoice XR daemon - user LaunchAgent template (T26, partition B).
+
+  This file is a TEMPLATE with @TOKEN@ placeholders. scripts/install-launchagent.sh
+  renders the absolute paths/flags and installs the result to
+  ~/Library/LaunchAgents/<Label>.plist, then bootstraps it into the user's
+  launchd domain (gui/$(id -u)).
+
+  Behavior:
+  - RunAtLoad: start at login (and at install).
+  - KeepAlive (SuccessfulExit=false, Crashed=true): restart after a crash or
+    signal kill (non-zero exit); a clean SIGTERM shutdown (exit 0) is not respawned.
+  - ThrottleInterval: wait at least 5s between restarts to avoid a crash loop.
+  - stdout/stderr go to ~/Library/Logs/HoloVoice/holovoice-daemon.{out,err}.log.
+
+  Worker dependency: the offline ASR/CAM++ Python worker
+  (engine/local_asr/worker.py; HTTP 127.0.0.1:9489, WS 127.0.0.1:9490) is a
+  SEPARATE process and is not supervised by this agent. The daemon starts with
+  --provider local and enters waiting_worker until the worker is reachable.
+  Start the worker manually (or via your own user agent) before expecting
+  on-device-style local transcription on the Mac.
+
+  Cloud provider keys (OPENAI_API_KEY, DOUBAO_API_KEY, DEEPGRAM_API_KEY,
+  HOLOVOICE_AUTH_TOKEN, ...) are not stored in this template. Add them to the
+  installed plist's EnvironmentVariables (or run the daemon from a shell that
+  exports them); never commit secrets into this file.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>@HOLOVOICE_LABEL@</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>@HOLOVOICE_DAEMON_BIN@</string>
+        <string>--listen</string>
+        <string>@HOLOVOICE_LISTEN@</string>
+        <string>--provider</string>
+        <string>@HOLOVOICE_PROVIDER@</string>
+        <string>--auth-mode</string>
+        <string>@HOLOVOICE_AUTH_MODE@</string>
+        <string>--db</string>
+        <string>@HOLOVOICE_DB@</string>
+    </array>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>KeepAlive</key>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+        <key>Crashed</key>
+        <true/>
+    </dict>
+
+    <key>ThrottleInterval</key>
+    <integer>5</integer>
+
+    <key>StandardOutPath</key>
+    <string>@HOLOVOICE_LOG_DIR@/holovoice-daemon.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>@HOLOVOICE_LOG_DIR@/holovoice-daemon.err.log</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>HOME</key>
+        <string>@HOLOVOICE_HOME@</string>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    </dict>
+</dict>
+</plist>

@@ -564,9 +564,11 @@ fun PhoneCompanionQrSheet(
     state: HoloVoiceUiState,
     onRefreshUrl: () -> Unit,
     onSwitchToCompanionTier: () -> Unit,
+    onOpenPairingCode: () -> Unit,
     onClose: () -> Unit,
 ) {
     val qrTarget = state.phoneCompanionPairingUrl
+    val qrStatus = state.pairingQr
     Box(modifier = Modifier.fillMaxSize().background(HoloVoiceTokens.GlassGalgameArc).padding(24.dp),
         contentAlignment = Alignment.Center) {
         Column(modifier = Modifier.widthIn(max = 640.dp).spatialGlass(RoundedCornerShape(24.dp), HoloVoiceTokens.GlassModalSurface, 5.dp)
@@ -577,10 +579,15 @@ fun PhoneCompanionQrSheet(
                     style = HoloVoiceTokens.TitleSpatial, color = HoloVoiceTokens.TextPrimary)
                 CaptionButton(R.string.provider_cancel, onClose)
             }
+            // T13: explicit same-network requirement + reachability classification so the QR
+            // never pretends a loopback/unreachable address is scannable.
+            PairingQrStatusCard(hint = qrStatus.hint, baseUrl = qrStatus.baseUrl)
             if (qrTarget != null) {
                 ScannableQrCodeCard(content = qrTarget, qrSize = 180.dp)
                 Text(stringResource(R.string.companion_web_hint),
                     style = HoloVoiceTokens.TranslationBody, color = HoloVoiceTokens.TextSecondary)
+                Text(stringResource(R.string.companion_qr_same_wifi),
+                    style = HoloVoiceTokens.MetadataLabel, color = HoloVoiceTokens.TextMetadata)
             } else {
                 Text(stringResource(R.string.companion_no_web),
                     style = HoloVoiceTokens.TranslationBody, color = HoloVoiceTokens.TextSecondary)
@@ -596,7 +603,51 @@ fun PhoneCompanionQrSheet(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 CaptionButton(R.string.companion_use, onSwitchToCompanionTier, primary = true)
                 CaptionButton(R.string.caption_recheck, onRefreshUrl)
+                CaptionButton(R.string.companion_enter_code, onOpenPairingCode)
             }
+        }
+    }
+}
+
+/**
+ * T13 — colored reachability/same-network status line for the pairing QR sheet. The mapping from
+ * the pure [dev.holovoice.xr.state.PairingQrHint] to localized copy and token color is the only
+ * UI concern here; selection/classification logic is unit-tested in PairingQrPlanTest.
+ */
+@Composable
+private fun PairingQrStatusCard(
+    hint: dev.holovoice.xr.state.PairingQrHint,
+    baseUrl: String?,
+) {
+    val (messageRes, accent) = when (hint) {
+        dev.holovoice.xr.state.PairingQrHint.QR_READY_LAN_SAME_SUBNET ->
+            R.string.companion_qr_ready_same to HoloVoiceTokens.LiveEmerald
+        dev.holovoice.xr.state.PairingQrHint.QR_READY_HTTPS ->
+            R.string.companion_qr_https to HoloVoiceTokens.LiveEmerald
+        dev.holovoice.xr.state.PairingQrHint.QR_READY_LAN_UNVERIFIED ->
+            R.string.companion_qr_ready_unverified to HoloVoiceTokens.AttentionAmber
+        dev.holovoice.xr.state.PairingQrHint.CODE_UNAVAILABLE ->
+            R.string.companion_qr_code_failed to HoloVoiceTokens.AttentionAmber
+        dev.holovoice.xr.state.PairingQrHint.NO_LAN_BASE ->
+            R.string.companion_qr_no_lan to HoloVoiceTokens.AttentionAmber
+    }
+    Column(
+        modifier = Modifier.fillMaxWidth()
+            .spatialGlass(RoundedCornerShape(HoloVoiceTokens.ChipCorner), HoloVoiceTokens.GlassSurface)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = stringResource(messageRes),
+            style = HoloVoiceTokens.NameplateLabel,
+            color = accent,
+        )
+        if (!baseUrl.isNullOrBlank()) {
+            Text(
+                text = stringResource(R.string.companion_qr_address, baseUrl),
+                style = HoloVoiceTokens.MetadataLabel,
+                color = HoloVoiceTokens.TextMetadata,
+            )
         }
     }
 }

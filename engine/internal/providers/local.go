@@ -85,6 +85,8 @@ type localWorkerResponse struct {
 	IsFinal     *bool     `json:"is_final"`
 	Confidence  float64   `json:"confidence"`
 	Emotion     string    `json:"emotion"`
+	Events      []string  `json:"events"`
+	Event       string    `json:"event"`
 	SpeakerID   string    `json:"speaker_id"`
 	SpeakerName string    `json:"speaker_name"`
 	IsSelf      *bool     `json:"is_self"`
@@ -100,18 +102,18 @@ type localWorkerResponse struct {
 // LocalProvider bridges Go holovoice-daemon to engine/local_asr (sherpa-onnx / faster-whisper / mlx-whisper / whisper.cpp)
 // over local WebSocket, UNIX domain socket, or HTTP with automatic background reconnect and unified 192-dim CAM++ embedding extraction.
 type LocalProvider struct {
-	mu          sync.Mutex
-	writeMu     sync.Mutex
-	cfg         LocalASRConfig
-	emit        EmitFunc
-	onStatus    StatusFunc
-	wsConn      *websocket.Conn
-	unix        net.Conn
-	connected   atomic.Bool
-	lastErr     string
-	cancel      context.CancelFunc
-	doneCh      chan struct{}
-	seq         atomic.Uint64
+	mu        sync.Mutex
+	writeMu   sync.Mutex
+	cfg       LocalASRConfig
+	emit      EmitFunc
+	onStatus  StatusFunc
+	wsConn    *websocket.Conn
+	unix      net.Conn
+	connected atomic.Bool
+	lastErr   string
+	cancel    context.CancelFunc
+	doneCh    chan struct{}
+	seq       atomic.Uint64
 }
 
 // NewLocalProvider creates a LocalProvider for the given endpoint URL.
@@ -801,6 +803,7 @@ func (p *LocalProvider) decodeWorkerCaption(raw []byte, fallbackEnergy float64) 
 		IsFinal:     isFinal,
 		Confidence:  conf,
 		Emotion:     msg.Emotion,
+		Events:      hub.NormalizeEventIDs(append(append([]string{}, msg.Events...), msg.Event)...),
 		StartMs:     startMs,
 		EndMs:       endMs,
 		DurationMs:  durMs,

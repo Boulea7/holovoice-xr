@@ -33,6 +33,7 @@ type RawCaption struct {
 	IsFinal     bool
 	Confidence  float64
 	Emotion     string
+	Events      []string
 	StartMs     int64
 	EndMs       int64
 	DurationMs  int

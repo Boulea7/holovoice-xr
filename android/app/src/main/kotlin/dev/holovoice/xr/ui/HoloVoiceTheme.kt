@@ -64,6 +64,9 @@ object HoloVoiceTokens {
     val ChipTextLight = Color(0xFF343B42)
     val InputFieldContainer = Color(0xFFF2F4F5)
     val InputPlaceholder = Color(0xFF59646D)
+    // QR paper/ink stay neutral Cloud Crystal tones with enough contrast for scanner reliability.
+    val QrPaper = Color(0xFFF7FAFC)
+    val QrInk = Color(0xFF20272C)
     val PrimaryCtaContainer = Color(0xFF24323B)
     val PrimaryCtaContent = Color.White
     val GlassGalgameArc = Color(0xEBEFF1F3)

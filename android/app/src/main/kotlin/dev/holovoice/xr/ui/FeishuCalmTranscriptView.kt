@@ -1,5 +1,6 @@
 package dev.holovoice.xr.ui
 
+import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -23,9 +24,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.pico.spatial.ui.design.Button
@@ -58,11 +64,18 @@ fun FeishuCalmTranscriptView(
     onExport: (ExportFormat) -> Unit,
     onSaveExport: () -> Unit,
     onCloseExportPreview: () -> Unit,
+    onEditCaption: (segmentId: String, newText: String) -> Unit = { _, _ -> },
+    onOpenSpeakerManagement: () -> Unit = {},
     isDetachedWindow: Boolean = false,
 ) {
     val liveCaption = state.headlineCaption
     val liveSpeaker = state.speakers.firstOrNull { it.id == liveCaption?.speakerId }
     val liveColor = HoloVoiceTokens.parseSpeakerColor(liveSpeaker?.colorHex ?: "#38BDF8")
+    val context = LocalContext.current
+    val shareChooserTitle = stringResource(R.string.export_share)
+    // T15 inline caption correction editor.
+    var editingSegmentId by remember { mutableStateOf<String?>(null) }
+    var editDraft by remember { mutableStateOf("") }
 
     Column(
         modifier = Modifier.fillMaxSize(),
@@ -249,6 +262,24 @@ fun FeishuCalmTranscriptView(
                             maxLines = 1,
                         )
                     }
+
+                    // T17 screenplay / 台词本 plain-text script export.
+                    Button(
+                        onClick = { onExport(ExportFormat.SCREENPLAY) },
+                        enabled = !state.exportSaveState.busy,
+                        modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
+                        size = ButtonDefaults.Regular,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = HoloVoiceTokens.SlateGlassChip,
+                            contentColor = HoloVoiceTokens.ChipTextLight,
+                        ),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.feishu_export_script),
+                            style = HoloVoiceTokens.MetadataLabel,
+                            maxLines = 1,
+                        )
+                    }
                 }
 
                 // Speaker filter strip (>= 60dp targets, >= 16dp gaps)
@@ -274,6 +305,12 @@ fun FeishuCalmTranscriptView(
                             onClick = { onSelectSpeakerFilter(sp.id) },
                         )
                     }
+                    // T15 speaker management (rename / color / merge).
+                    FilterChipButton(
+                        label = stringResource(R.string.feishu_speakers),
+                        selected = false,
+                        onClick = onOpenSpeakerManagement,
+                    )
                 }
 
                 // Inline Speaker Rename bar ("记住声音")
@@ -327,6 +364,65 @@ fun FeishuCalmTranscriptView(
                     }
                 }
 
+                // T15 inline caption text correction editor.
+                AnimatedVisibility(visible = editingSegmentId != null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(HoloVoiceTokens.ChipCorner))
+                            .background(HoloVoiceTokens.GlassSurfaceElevated)
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.caption_edit_title),
+                            style = HoloVoiceTokens.NameplateLabel,
+                            color = HoloVoiceTokens.SelfSky,
+                        )
+                        HoloVoiceTextField(
+                            value = editDraft,
+                            onValueChange = { editDraft = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            placeholderText = stringResource(R.string.caption_edit_title),
+                            singleLine = false,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = {
+                                    val id = editingSegmentId
+                                    if (id != null && editDraft.trim().isNotEmpty()) onEditCaption(id, editDraft)
+                                    editingSegmentId = null
+                                },
+                                modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = HoloVoiceTokens.PrimaryCtaContainer,
+                                    contentColor = HoloVoiceTokens.PrimaryCtaContent,
+                                ),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.caption_edit_save),
+                                    style = HoloVoiceTokens.NameplateLabel,
+                                    maxLines = 1,
+                                )
+                            }
+                            Button(
+                                onClick = { editingSegmentId = null },
+                                modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = HoloVoiceTokens.SlateGlassChip,
+                                    contentColor = HoloVoiceTokens.ChipTextLight,
+                                ),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.provider_cancel),
+                                    style = HoloVoiceTokens.NameplateLabel,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Export Preview Sheet OR Speaker-Grouped Transcript Feed
                 if (state.exportPreviewFormat != null && state.exportPreviewContent != null) {
                     Column(
@@ -372,8 +468,33 @@ fun FeishuCalmTranscriptView(
                         }
                         if (message != null) Text(stringResource(message), style = HoloVoiceTokens.MetadataLabel)
                         if (!state.exportSaveState.busy) {
-                            Button(onClick = onSaveExport, modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin)) {
-                                Text(stringResource(if (state.exportSaveState == ExportSaveState.SAVED) R.string.export_another else R.string.export_choose_file))
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Button(onClick = onSaveExport, modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin)) {
+                                    Text(stringResource(if (state.exportSaveState == ExportSaveState.SAVED) R.string.export_another else R.string.export_choose_file))
+                                }
+                                // T17 system share entry: share the rendered transcript/script text
+                                // through the Android share sheet (no FileProvider or new permission).
+                                Button(
+                                    onClick = {
+                                        val text = state.exportPreviewContent.orEmpty()
+                                        if (text.isNotBlank()) {
+                                            runCatching {
+                                                val send = Intent(Intent.ACTION_SEND).apply {
+                                                    type = "text/plain"
+                                                    putExtra(Intent.EXTRA_TEXT, text)
+                                                }
+                                                context.startActivity(Intent.createChooser(send, shareChooserTitle))
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = HoloVoiceTokens.SlateGlassChip,
+                                        contentColor = HoloVoiceTokens.ChipTextLight,
+                                    ),
+                                ) {
+                                    Text(stringResource(R.string.export_share), style = HoloVoiceTokens.NameplateLabel, maxLines = 1)
+                                }
                             }
                         }
                         LazyColumn(modifier = Modifier.weight(1f)) {
@@ -436,6 +557,25 @@ fun FeishuCalmTranscriptView(
                                         )
                                         Spacer(modifier = Modifier.weight(1f))
                                         Button(
+                                            onClick = {
+                                                editingSegmentId = seg.id
+                                                editDraft = seg.text
+                                            },
+                                            modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
+                                            size = ButtonDefaults.Small,
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = HoloVoiceTokens.SlateGlassChip,
+                                                contentColor = HoloVoiceTokens.ChipTextLight,
+                                            ),
+                                            leadingIcon = { SpatialGlyph(iconRes = R.drawable.ic_hv_edit) },
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.feishu_edit),
+                                                style = HoloVoiceTokens.MetadataLabel,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                        Button(
                                             onClick = { onOpenRename(seg.speakerId) },
                                             modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
                                             size = ButtonDefaults.Small,
@@ -463,6 +603,8 @@ fun FeishuCalmTranscriptView(
                                             color = HoloVoiceTokens.TextSecondary,
                                         )
                                     }
+                                    // T17 emotion / laughter / applause / music event tags.
+                                    CaptionEventChips(events = seg.events, emotion = seg.emotion)
                                 }
                             }
                         }

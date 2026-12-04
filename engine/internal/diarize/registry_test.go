@@ -281,3 +281,38 @@ func TestRenameMergeAliasesAndAnchorSmoothing(t *testing.T) {
 		t.Fatalf("expected snapped pinned anchor, got %+v", afterPin.Anchor)
 	}
 }
+
+func TestUpsertExternalSpeakerGetOrCreateAndRename(t *testing.T) {
+	reg := NewRegistry(DefaultOptions())
+
+	sp, created := reg.UpsertExternalSpeaker("", "", nil)
+	if !created || sp.ID != "agent" || sp.Name != "Agent" || sp.Role != RoleInterlocutor {
+		t.Fatalf("expected default agent speaker created, got %+v created=%v", sp, created)
+	}
+	if !sp.Active {
+		t.Fatal("external speaker should be active so spatial cards render the push")
+	}
+
+	// Same stable id reuses the record and updates a provided display name.
+	sp2, created2 := reg.UpsertExternalSpeaker("agent", "Assistant", nil)
+	if created2 || sp2.ID != "agent" || sp2.Name != "Assistant" {
+		t.Fatalf("expected reuse + rename, got %+v created=%v", sp2, created2)
+	}
+	if len(reg.List()) != 1 {
+		t.Fatalf("expected exactly one speaker, got %d", len(reg.List()))
+	}
+
+	// A pinned anchor is stored on creation; an unpinned anchor on an existing
+	// speaker is normalized through the same anchor path.
+	anchor := Anchor3D{AzimuthDeg: 12, ElevationDeg: 0, DistanceM: 2.0, Pinned: true}
+	sp3, created3 := reg.UpsertExternalSpeaker("cli-pusher", "CLI", &anchor)
+	if !created3 || !sp3.Anchor.Pinned || sp3.Anchor.AzimuthDeg != 12 {
+		t.Fatalf("expected new pinned external speaker, got %+v created=%v", sp3, created3)
+	}
+
+	// The wearer id "me" stays the self role.
+	me, createdMe := reg.UpsertExternalSpeaker("me", "", nil)
+	if !createdMe || me.Role != RoleSelf {
+		t.Fatalf("expected me as self, got %+v created=%v", me, createdMe)
+	}
+}
