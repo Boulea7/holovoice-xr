@@ -130,6 +130,20 @@
     <string name="galgame_empty_backlog">暂无已定稿的发言记录。</string>
     <string name="spatial_card_history">该说话人此前发言</string>
 
+    <!-- T16 演出框精简、书签持久化与收起的遥测 -->
+    <string name="galgame_bookmark_toggle">收藏或取消收藏这句</string>
+    <string name="galgame_metadata">字幕元数据</string>
+    <string name="galgame_metadata_title">字幕元数据</string>
+    <string name="galgame_metadata_empty">当前台词暂无遥测信息。</string>
+    <string name="telemetry_tier">算力来源</string>
+    <string name="telemetry_state">行状态</string>
+    <string name="telemetry_confidence">置信度</string>
+    <string name="telemetry_language_pair">语言对</string>
+    <string name="telemetry_azimuth">说话方位</string>
+    <string name="telemetry_anchor_source">锚定来源</string>
+    <string name="telemetry_emotion">情绪</string>
+    <string name="telemetry_events">声音事件</string>
+
     <!-- 飞书风格冷静纪要与独立窗口 -->
     <string name="feishu_title">实时双语会议纪要</string>
     <string name="feishu_drawer_open">展开纪要</string>

@@ -14,10 +14,11 @@ object TranscriptFormatter {
         format: ExportFormat,
         includeTranslation: Boolean = true,
         sessionTitle: String = "HoloVoice XR Session Transcript",
+        bookmarkedIds: Set<String> = emptySet(),
     ): String = when (format) {
         ExportFormat.SRT -> toSrt(segments, includeTranslation)
         ExportFormat.VTT -> toVtt(segments, includeTranslation)
-        ExportFormat.MARKDOWN -> toMarkdown(segments, includeTranslation, sessionTitle)
+        ExportFormat.MARKDOWN -> toMarkdown(segments, includeTranslation, sessionTitle, bookmarkedIds)
     }
 
     fun toSrt(segments: List<CaptionSegment>, includeTranslation: Boolean = true): String =
@@ -50,6 +51,7 @@ object TranscriptFormatter {
         segments: List<CaptionSegment>,
         includeTranslation: Boolean = true,
         sessionTitle: String = "HoloVoice XR Session Transcript",
+        bookmarkedIds: Set<String> = emptySet(),
     ): String {
         val final = normalizedSegments(segments)
         val origin = final.firstOrNull()?.startMs ?: 0L
@@ -61,6 +63,7 @@ object TranscriptFormatter {
                 if (segment.isSelf) append(" (Self)")
                 append("**")
                 if (segment.lang.isNotEmpty()) append(" `[").append(segment.lang).append("]`")
+                if (segment.id in bookmarkedIds) append(" ★")
                 append(": ").appendLine(segment.text.trim())
                 if (includeTranslation && !segment.translation.isNullOrBlank()) append("  > ").appendLine(segment.translation.trim())
             }

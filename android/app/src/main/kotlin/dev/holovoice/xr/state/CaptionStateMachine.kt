@@ -87,9 +87,14 @@ data class HoloVoiceUiState(
     // T11 caption appearance & accessibility (font/opacity/contrast/line-spacing/motion/palette)
     val appearance: dev.holovoice.xr.ui.CaptionAppearanceSettings =
         dev.holovoice.xr.ui.CaptionAppearanceSettings(),
+    // T16 pinned quotes live in controller state and are persisted by BookmarkStore.
+    val bookmarks: List<Bookmark> = emptyList(),
 ) {
     val onDeviceModelsReady: Boolean get() = modelStatus.ready
     val missingModels: List<String> get() = modelStatus.missingFiles
+
+    /** Segment ids currently pinned; used by the galgame frame, backlog rows and export markers. */
+    val bookmarkedSegmentIds: Set<String> get() = bookmarks.mapTo(HashSet()) { it.segmentId }
 
     val activeInterlocutors: List<SpeakerProfile>
         get() = speakers.filter { !it.isSelf }
@@ -608,6 +613,35 @@ class CaptionStateMachine(
     fun toggleGalgameBacklog(state: HoloVoiceUiState): HoloVoiceUiState =
         state.copy(galgameBacklogOpen = !state.galgameBacklogOpen)
 
+    /**
+     * T16 — pin/unpin a caption turn. Pinning stores a self-contained [Bookmark] record so the
+     * quote survives transcript trimming and process restart; toggling the same segment removes it.
+     */
+    fun toggleBookmark(
+        state: HoloVoiceUiState,
+        segment: CaptionSegment,
+        nowMs: Long = System.currentTimeMillis(),
+    ): HoloVoiceUiState {
+        if (state.bookmarks.any { it.segmentId == segment.id }) {
+            return state.copy(bookmarks = state.bookmarks.filterNot { it.segmentId == segment.id })
+        }
+        val record = Bookmark(
+            segmentId = segment.id,
+            utteranceId = segment.utteranceId,
+            speakerId = segment.speakerId,
+            speakerName = segment.speakerName.ifBlank { segment.speakerId },
+            text = segment.text,
+            translation = segment.translation,
+            startMs = segment.startMs,
+            createdAtMs = nowMs,
+        )
+        return state.copy(bookmarks = (state.bookmarks + record).takeLast(BookmarkStore.MAX_BOOKMARKS))
+    }
+
+    /** Restores persisted bookmarks after process start (store load is best-effort). */
+    fun restoreBookmarks(state: HoloVoiceUiState, bookmarks: List<Bookmark>): HoloVoiceUiState =
+        state.copy(bookmarks = bookmarks.distinctBy { it.segmentId }.takeLast(BookmarkStore.MAX_BOOKMARKS))
+
     // ---- Feishu Calm Transcript Drawer Helpers ----
 
     fun toggleTranscriptDrawer(state: HoloVoiceUiState): HoloVoiceUiState =
@@ -669,6 +703,7 @@ class CaptionStateMachine(
             segments = state.filteredTranscript,
             format = format,
             includeTranslation = state.providerConfig.bilingualEnabled,
+            bookmarkedIds = state.bookmarkedSegmentIds,
         )
         return state.copy(
             exportPreviewFormat = format,

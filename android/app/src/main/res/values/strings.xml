@@ -130,6 +130,20 @@
     <string name="galgame_empty_backlog">No finalized dialogue turns yet.</string>
     <string name="spatial_card_history">Earlier lines from this speaker</string>
 
+    <!-- T16 Galgame frame trim + bookmark persistence + tucked telemetry -->
+    <string name="galgame_bookmark_toggle">Pin or unpin this quote</string>
+    <string name="galgame_metadata">Caption metadata</string>
+    <string name="galgame_metadata_title">Caption metadata</string>
+    <string name="galgame_metadata_empty">No telemetry for the current line yet.</string>
+    <string name="telemetry_tier">Compute source</string>
+    <string name="telemetry_state">Line state</string>
+    <string name="telemetry_confidence">Confidence</string>
+    <string name="telemetry_language_pair">Language pair</string>
+    <string name="telemetry_azimuth">Speaker direction</string>
+    <string name="telemetry_anchor_source">Anchor source</string>
+    <string name="telemetry_emotion">Emotion</string>
+    <string name="telemetry_events">Sound events</string>
+
     <!-- Feishu Calm Mode & Detached Transcript Window -->
     <string name="feishu_title">Calm Live Transcript</string>
     <string name="feishu_drawer_open">Open Transcript</string>

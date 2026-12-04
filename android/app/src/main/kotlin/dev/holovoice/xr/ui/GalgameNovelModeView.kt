@@ -37,6 +37,7 @@ import com.pico.spatial.ui.design.ButtonDefaults
 import com.pico.spatial.ui.design.Text
 import dev.holovoice.xr.R
 import dev.holovoice.xr.export.TranscriptFormatter
+import dev.holovoice.xr.model.CaptionSegment
 import dev.holovoice.xr.state.HoloVoiceUiState
 
 /**
@@ -49,6 +50,7 @@ import dev.holovoice.xr.state.HoloVoiceUiState
 fun GalgameNovelModeView(
     state: HoloVoiceUiState,
     onToggleBacklog: () -> Unit,
+    onToggleBookmark: (CaptionSegment) -> Unit,
 ) {
     val activeCaption = state.headlineCaption
     val activeSpeaker = state.speakers.firstOrNull { it.id == activeCaption?.speakerId }
@@ -67,8 +69,13 @@ fun GalgameNovelModeView(
         label = "galgameCrest",
     )
 
-    var bookmarkedIds by remember { mutableStateOf(setOf<String>()) }
-    val isBookmarked = activeCaption != null && bookmarkedIds.contains(activeCaption.id)
+    // T16: bookmarks live in controller state (persisted by BookmarkStore, exported with the
+    // transcript). A rolling partial is pinned through its locked final when one already exists.
+    val bookmarkTarget = activeCaption?.let { partial ->
+        state.segments.lastOrNull { it.utteranceId == partial.utteranceId && it.isFinal } ?: partial
+    }
+    val isBookmarked = bookmarkTarget != null && state.bookmarkedSegmentIds.contains(bookmarkTarget.id)
+    var metadataOpen by remember { mutableStateOf(false) }
 
     // T01: one shared deterministic typewriter drives BOTH streaming char-by-char reveal and
     // the finalized-line typewriter (the reveal cursor chases growing partial text).
@@ -81,6 +88,7 @@ fun GalgameNovelModeView(
         reveal.displayedText().ifEmpty { fullText.first().toString() }
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.SpaceBetween,
@@ -125,15 +133,9 @@ fun GalgameNovelModeView(
                 }
             }
 
-            if (activeCaption != null) {
+            if (bookmarkTarget != null) {
                 Button(
-                    onClick = {
-                        bookmarkedIds = if (isBookmarked) {
-                            bookmarkedIds - activeCaption.id
-                        } else {
-                            bookmarkedIds + activeCaption.id
-                        }
-                    },
+                    onClick = { onToggleBookmark(bookmarkTarget) },
                     modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
                     size = ButtonDefaults.Regular,
                     colors = ButtonDefaults.buttonColors(
@@ -142,7 +144,7 @@ fun GalgameNovelModeView(
                     ),
                 ) {
                     Text(
-                        text = "${stringResource(if (isBookmarked) R.string.galgame_quoted else R.string.galgame_pin_quote)} (${bookmarkedIds.size})",
+                        text = "${stringResource(if (isBookmarked) R.string.galgame_quoted else R.string.galgame_pin_quote)} (${state.bookmarks.size})",
                         style = HoloVoiceTokens.MetadataLabel,
                         maxLines = 1,
                     )
@@ -205,7 +207,7 @@ fun GalgameNovelModeView(
                                 state, seg.speakerId, sp?.colorHex ?: "#A78BFA", state.appearance,
                             ),
                         )
-                        val quoted = bookmarkedIds.contains(seg.id)
+                        val quoted = state.bookmarkedSegmentIds.contains(seg.id)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -222,7 +224,7 @@ fun GalgameNovelModeView(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text(
                                         text = seg.speakerName,
                                         style = HoloVoiceTokens.NameplateLabel,
@@ -254,6 +256,12 @@ fun GalgameNovelModeView(
                                     )
                                 }
                             }
+                            CaptionIconButton(
+                                label = R.string.galgame_bookmark_toggle,
+                                glyph = R.drawable.ic_hv_pin,
+                                active = quoted,
+                                onClick = { onToggleBookmark(seg) },
+                            )
                         }
                     }
                 }
@@ -291,41 +299,23 @@ fun GalgameNovelModeView(
                     )
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
                     Text(
                         text = activeCaption?.speakerName ?: stringResource(R.string.app_name),
                         style = HoloVoiceTokens.TitleSpatial,
                         color = crestColor,
                         maxLines = 1,
                     )
-                    val stateTag = stringResource(
-                        if (activeCaption?.isFinal == false) R.string.galgame_streaming
-                        else R.string.galgame_locked,
-                    )
-                    val tierTag = stringResource(HoloVoiceTokens.tierLabelRes(state.activeComputeTier))
-                    Text(
-                        text = "$tierTag · $stateTag" + (activeCaption?.let { " · ${(it.confidence * 100).toInt()}%" } ?: ""),
-                        style = HoloVoiceTokens.MetadataLabel,
-                        color = HoloVoiceTokens.TextMetadata,
-                        maxLines = 1,
-                    )
                 }
 
-                Spacer(modifier = Modifier.weight(1f))
-
-                if (activeCaption != null) {
-                    Text(
-                        text = buildString {
-                            append(activeCaption.lang.uppercase())
-                            if (state.providerConfig.bilingualEnabled && !activeCaption.targetLang.isNullOrBlank()) {
-                                append(" → ")
-                                append(activeCaption.targetLang.uppercase())
-                            }
-                        },
-                        style = HoloVoiceTokens.MetadataLabel,
-                        color = HoloVoiceTokens.TextSecondary,
-                    )
-                }
+                // T16: operational telemetry (tier/state/confidence/language pair/azimuth) is
+                // no longer painted on the performance frame; it lives behind this metadata panel.
+                CaptionIconButton(
+                    label = R.string.galgame_metadata,
+                    glyph = R.drawable.ic_hv_info,
+                    active = metadataOpen,
+                    onClick = { metadataOpen = true },
+                )
             }
 
             // Streaming / locked original text (T11: user font scale + line spacing + contrast)
@@ -359,5 +349,16 @@ fun GalgameNovelModeView(
                 )
             }
         }
+    }
+
+    // T16 telemetry drawer (tier/state/confidence/language pair/azimuth/emotion).
+    if (metadataOpen) {
+        CaptionMetadataOverlay(
+            segment = bookmarkTarget,
+            speaker = activeSpeaker,
+            tier = state.activeComputeTier,
+            onClose = { metadataOpen = false },
+        )
+    }
     }
 }

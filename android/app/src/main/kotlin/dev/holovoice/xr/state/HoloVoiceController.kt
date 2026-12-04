@@ -98,6 +98,7 @@ class HoloVoiceController(
     private var voiceprintStore: VoiceprintStore? = null
     private var onboardingStore: OnboardingGuideStore? = null
     private var appearanceStore: CaptionAppearanceStore? = null
+    private var bookmarkStore: BookmarkStore? = null
     private val onboardingMachine = OnboardingGuideMachine()
     private var mdnsDiscovery: MdnsDaemonDiscovery? = null
     private var initialized = false
@@ -241,8 +242,11 @@ class HoloVoiceController(
         onboardingStore = guideStore
         val appearanceStore = CaptionAppearanceStore(appCtx)
         this.appearanceStore = appearanceStore
+        val bookmarkStore = BookmarkStore(appCtx)
+        this.bookmarkStore = bookmarkStore
         val savedSpeakers = store.loadSpeakers()
         val savedConfig = HoloVoiceConfigStore.load(appCtx)
+        val savedBookmarks = bookmarkStore.load()
 
         val micGranted = ContextCompat.checkSelfPermission(appCtx, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
@@ -262,6 +266,7 @@ class HoloVoiceController(
                 cameraGranted = cameraGranted,
             ),
             appearance = appearanceStore.load(),
+            bookmarks = savedBookmarks,
         )
 
         refreshOnDeviceModels()
@@ -1020,6 +1025,20 @@ class HoloVoiceController(
 
     fun toggleGalgameBacklog() {
         _state.update { machine.toggleGalgameBacklog(it) }
+    }
+
+    /**
+     * T16 — pin/unpin a quote from the galgame frame or backlog. A rolling partial is resolved
+     * to its locked final by utterance id so the bookmark key matches the persisted transcript row.
+     * The updated record list is persisted asynchronously by [BookmarkStore].
+     */
+    fun toggleBookmarkSegment(segment: CaptionSegment) {
+        val canonical = _state.value.segments
+            .lastOrNull { it.utteranceId == segment.utteranceId && it.isFinal }
+            ?: segment
+        _state.update { machine.toggleBookmark(it, canonical) }
+        val snapshot = _state.value.bookmarks
+        scope.launch(Dispatchers.IO) { bookmarkStore?.save(snapshot) }
     }
 
     // ---- Feishu Calm Mode ----

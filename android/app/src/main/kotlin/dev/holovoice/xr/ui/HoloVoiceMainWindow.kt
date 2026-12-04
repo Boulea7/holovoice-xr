@@ -159,6 +159,7 @@ fun HoloVoiceMainWindow(
                         DisplayMode.GALGAME_VN -> GalgameNovelModeView(
                             state = state,
                             onToggleBacklog = controller::toggleGalgameBacklog,
+                            onToggleBookmark = controller::toggleBookmarkSegment,
                         )
 
                         DisplayMode.FEISHU_CALM -> FeishuCalmTranscriptView(
