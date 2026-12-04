@@ -16,7 +16,7 @@ endif
 
 .PHONY: help test test-engine test-python test-web test-android \
 	build build-engine build-web build-android \
-	run-local run-worker lint-spatial audit
+	run-local run-worker lint-spatial test-release-scripts audit
 
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*##"; printf "HoloVoice XR targets:\n"} /^[a-zA-Z0-9_-]+:.*?##/ { printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
@@ -70,6 +70,9 @@ lint-spatial: ## Run pico-space-pro-kit spatial-lint across web/ and android/
 		exit 1; \
 	fi
 	node "$(SPATIAL_LINT)" --strict web android
+
+test-release-scripts: ## Self-test release shell scripts with a fake adb harness (T06)
+	bash release/scripts/test-device-acceptance-sample.sh
 
 audit: ## Run strict zero-leak audit across repository source files
 	@set -euo pipefail; \
