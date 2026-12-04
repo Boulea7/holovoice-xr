@@ -238,6 +238,12 @@ fun HoloVoiceMainWindow(
                     }
                     if (!controller.state.value.sessionRequested) controller.startCaptions()
                 },
+                onOpenPairingCode = {
+                    // T13: the six-digit code remains the primary pairing path; jump to the
+                    // Speech and translation sheet where the code/token fields live.
+                    spatial.closeCompanionModal()
+                    controller.openProviderModal()
+                },
                 onClose = spatial::closeCompanionModal,
             )
         }

@@ -227,6 +227,16 @@
     <string name="companion_native_endpoint">Native microphone app address: %1$s</string>
     <string name="companion_use">Use phone microphone</string>
     <string name="companion_receiver_start_hint">Select Use phone microphone to start the headset receiver.</string>
+
+    <!-- T13 Pairing QR trust: LAN base, same-network hint and reachability states -->
+    <string name="companion_qr_same_wifi">The phone and the headset must be on the same Wi-Fi network.</string>
+    <string name="companion_qr_address">QR address: %1$s</string>
+    <string name="companion_qr_ready_same">Same-LAN address ready. Scan the QR with the phone camera or browser.</string>
+    <string name="companion_qr_ready_unverified">QR uses a LAN address but the same-network check is unconfirmed. If the phone cannot open it, make sure both devices are on the same Wi-Fi.</string>
+    <string name="companion_qr_https">Using your configured HTTPS address; the phone browser can access the microphone in a secure context.</string>
+    <string name="companion_qr_code_failed">The one-time QR code could not be requested. Enter the six-digit pairing code in Speech and translation as the main path.</string>
+    <string name="companion_qr_no_lan">No reachable LAN address was found. Enter the daemon address and the six-digit pairing code in Speech and translation.</string>
+    <string name="companion_enter_code">Enter 6-digit pairing code</string>
     <string name="caption_direction_left">On your left</string>
     <string name="caption_direction_right">On your right</string>
     <string name="caption_direction_front">In front of you</string>

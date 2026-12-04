@@ -437,16 +437,31 @@ class HoloVoiceController(
 
     fun refreshPhoneCompanionPairingUrl() {
         val cfg = _state.value.providerConfig
+        val discoveredUrls = _state.value.discoveredDaemons.map { it.url }
         scope.launch {
-            val page = HoloVoiceDaemonClient.phoneBrowserPage(cfg.daemonUrl)
-            val code = if (page != null) daemonClient.requestPairingCode(cfg) else null
-            val webUrl = if (page != null && code != null) {
-                "${page}?code=${android.net.Uri.encode(code)}".takeIf { it.toByteArray().size <= 134 }
-            } else null
+            // T13: the QR must carry a phone-reachable address, never the default loopback.
+            // A configured HTTPS daemon keeps the secure-context companion page; otherwise the
+            // T03 LanAddressProbe resolves a real LAN base (configured -> mDNS -> local NIC).
+            val configuredHttpsPage = HoloVoiceDaemonClient.phoneBrowserPage(cfg.daemonUrl)
+            val resolution = PairingQrPlanner.resolve(
+                configuredDaemonUrl = cfg.daemonUrl,
+                discoveredDaemonUrls = discoveredUrls,
+                configuredHttpsPage = configuredHttpsPage,
+            )
+            val healthReachable = resolution.baseUrl?.takeIf { !resolution.viaHttpsConfigured }?.let { base ->
+                daemonClient.fetchHealth(cfg.copy(daemonUrl = base)) != null
+            } ?: false
+            val codeConfig = if (resolution.baseUrl != null) cfg.copy(daemonUrl = resolution.baseUrl) else cfg
+            val code = daemonClient.requestPairingCode(codeConfig)
+            val qrContent = PairingQrPlanner.qrContent(resolution.pageUrl, code)
+            val qrState = PairingQrPlanner.state(resolution, qrContent, healthReachable)
             _state.update { cur ->
                 if (cur.providerConfig.daemonUrl != cfg.daemonUrl) cur
-                else cur.copy(phoneCompanionEndpoint = phoneCompanionReceiver.endpointUrl,
-                    phoneCompanionPairingUrl = webUrl)
+                else cur.copy(
+                    phoneCompanionEndpoint = phoneCompanionReceiver.endpointUrl,
+                    phoneCompanionPairingUrl = qrContent,
+                    pairingQr = qrState,
+                )
             }
         }
     }

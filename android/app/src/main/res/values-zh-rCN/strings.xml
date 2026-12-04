@@ -227,6 +227,16 @@
     <string name="companion_native_endpoint">原生麦克风客户端地址 %1$s</string>
     <string name="companion_use">使用手机麦克风</string>
     <string name="companion_receiver_start_hint">选择「使用手机麦克风」可启动头显接收器。</string>
+
+    <!-- T13 配对 QR 可信度：局域网基址、同网提示与可达状态 -->
+    <string name="companion_qr_same_wifi">手机与头显需连接同一 Wi-Fi 网络。</string>
+    <string name="companion_qr_address">二维码地址：%1$s</string>
+    <string name="companion_qr_ready_same">已就绪同网段局域网地址，可用手机相机或浏览器扫码。</string>
+    <string name="companion_qr_ready_unverified">二维码使用局域网地址，但同网检查尚未确认。若手机无法打开，请确认两台设备连接同一 Wi-Fi。</string>
+    <string name="companion_qr_https">使用已配置的 HTTPS 地址，手机浏览器在安全上下文中可使用麦克风。</string>
+    <string name="companion_qr_code_failed">未能获取二维码一次性配对码。请以「语音与翻译」中的六位配对码为主要配对方式。</string>
+    <string name="companion_qr_no_lan">未找到可达的局域网地址。请在「语音与翻译」填写守护地址并输入六位配对码。</string>
+    <string name="companion_enter_code">输入六位配对码</string>
     <string name="caption_direction_left">左侧</string>
     <string name="caption_direction_right">右侧</string>
     <string name="caption_direction_front">前方</string>

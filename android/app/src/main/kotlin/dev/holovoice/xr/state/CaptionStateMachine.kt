@@ -49,6 +49,8 @@ data class HoloVoiceUiState(
     val optionsOpen: Boolean = false,
     val phoneCompanionEndpoint: String? = null,
     val phoneCompanionPairingUrl: String? = null,
+    // T13 QR trust state: resolved LAN base, same-subnet hint and reachability classification.
+    val pairingQr: PairingQrState = PairingQrState(),
     val translatorReachable: Boolean = false,
     val translatorStatusDetail: String = RuntimeStrings.translatorChecking(),
     val vadActive: Boolean = false,
