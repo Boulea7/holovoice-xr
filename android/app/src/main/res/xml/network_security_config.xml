@@ -1,15 +1,39 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- Enforce HTTPS/WSS for remote endpoints while permitting local ADB/SSH loopback daemon links -->
+    <!--
+      Default policy stays strict: cloud ASR/translation endpoints are HTTPS and any
+      accidental cleartext public-host request is rejected by the platform policy
+      that OkHttp enforces per connection.
+    -->
     <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>
     </base-config>
+
+    <!-- Loopback links: adb reverse and on-device local services. -->
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="false">127.0.0.1</domain>
         <domain includeSubdomains="false">localhost</domain>
     </domain-config>
+
+    <!--
+      LAN daemon links discovered via mDNS (_holovoice._tcp). Android's network
+      security config matches domain rules by exact host or a ".suffix" subdomain
+      rule only; it has no CIDR/range rule for private IPv4 literals (verified
+      against AOSP ApplicationConfig). The network client therefore addresses
+      private-IP daemons through a deterministic policy alias of the form
+      hv-lan-v4-&lt;octets&gt;.local (or hv-lan-v6-&lt;hex&gt;.local), which
+      LanPolicyDns resolves back to the real IP at connect time. This "local"
+      suffix rule permits those aliases and ordinary mDNS .local names while the
+      strict base-config keeps all other cleartext blocked. Real LAN IP addresses
+      are still used for the phone pairing QR, which is opened by the phone
+      browser and is not subject to this headset config.
+    -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">local</domain>
+    </domain-config>
+
     <debug-overrides>
         <trust-anchors>
             <certificates src="system" />
