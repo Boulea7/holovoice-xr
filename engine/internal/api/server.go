@@ -622,6 +622,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/speakers/enroll", s.requireAuth(s.handleSpeakerEnroll))
 	mux.HandleFunc("/api/v1/speakers/", s.requireAuth(s.handleSpeakerByID))
 	mux.HandleFunc("/api/v1/transcript", s.requireAuth(s.handleTranscript))
+	mux.HandleFunc("/api/v1/captions", s.requireAuth(s.handleCaptionPush))
 	mux.HandleFunc("/api/v1/events", s.requireAuth(s.handleSSE))
 	mux.HandleFunc("/ws/captions", s.requireAuth(s.handleWebSocket))
 	mux.HandleFunc("/ws/companion", s.requireAuth(s.handleCompanionWebSocket))
@@ -1092,6 +1093,120 @@ func (s *Server) handleTranscript(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// captionPushRequest is the T25 external injection contract for POST /api/v1/captions
+// and the WS "caption.push" control frame. Fields mirror hub.CaptionSegment so KIT
+// `captions push` can forward either plain text or a full NDJSON caption line.
+type captionPushRequest struct {
+	Text        string            `json:"text"`
+	Translation string            `json:"translation"`
+	SpeakerID   string            `json:"speaker_id"`
+	SpeakerName string            `json:"speaker_name"`
+	Lang        string            `json:"lang"`
+	TargetLang  string            `json:"target_lang"`
+	UtteranceID string            `json:"utterance_id"`
+	Emotion     string            `json:"emotion"`
+	Confidence  float64           `json:"confidence"`
+	IsFinal     *bool             `json:"is_final"`
+	Anchor      *diarize.Anchor3D `json:"anchor"`
+}
+
+const maxInjectedCaptionRunes = 8000
+
+// handleCaptionPush accepts external lines (Agent replies, KIT/CLI text, third-party
+// programs) and publishes them into the same hub caption stream consumed by WS/SSE,
+// NDJSON, transcript REST/export and the headset spatial cards. Auth is the shared
+// Bearer pairing middleware (loopback trusted in ModeLAN).
+func (s *Server) handleCaptionPush(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	var req captionPushRequest
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	seg, err := s.injectCaption(req)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	eventType := hub.EventCaptionPartial
+	if seg.IsFinal {
+		eventType = hub.EventCaptionFinal
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":       true,
+		"event":    eventType,
+		"segment":  seg,
+		"ws_path":  "/ws/captions",
+		"sse_path": "/api/v1/events",
+	})
+}
+
+// injectCaption validates and publishes one externally injected caption. Injected
+// lines bypass ASR/diarization audio assignment and use a get-or-create external
+// speaker (default stable id "agent") so they render on the same speaker cards.
+// The published event is the standard caption.partial/caption.final frame, so all
+// existing clients and the spatial UI render it without protocol changes.
+func (s *Server) injectCaption(req captionPushRequest) (hub.CaptionSegment, error) {
+	text := strings.TrimSpace(req.Text)
+	if text == "" {
+		return hub.CaptionSegment{}, errors.New("text is required")
+	}
+	if utf8.RuneCountInString(text) > maxInjectedCaptionRunes {
+		return hub.CaptionSegment{}, fmt.Errorf("text too long: max %d runes", maxInjectedCaptionRunes)
+	}
+	isFinal := true
+	if req.IsFinal != nil {
+		isFinal = *req.IsFinal
+	}
+
+	speakerID := strings.TrimSpace(req.SpeakerID)
+	if speakerID == "" {
+		speakerID = "agent"
+	}
+	speakerName := strings.TrimSpace(req.SpeakerName)
+	sp, created := s.registry.UpsertExternalSpeaker(speakerID, speakerName, req.Anchor)
+	if created {
+		s.persistSpeaker(sp.ID)
+		s.hub.PublishSpeakerUpdate(sp)
+	}
+
+	conf := req.Confidence
+	if conf <= 0 || conf > 1 {
+		conf = 0.99
+	}
+	seg := hub.CaptionSegment{
+		UtteranceID: strings.TrimSpace(req.UtteranceID),
+		SpeakerID:   sp.ID,
+		SpeakerName: sp.Name,
+		IsSelf:      sp.Role == diarize.RoleSelf,
+		SourceRole:  "external_push",
+		ComputeTier: "external_push",
+		Text:        text,
+		Translation: strings.TrimSpace(req.Translation),
+		Lang:        strings.TrimSpace(req.Lang),
+		TargetLang:  strings.TrimSpace(req.TargetLang),
+		IsFinal:     isFinal,
+		Confidence:  conf,
+		Emotion:     strings.TrimSpace(req.Emotion),
+	}
+	if req.Anchor != nil {
+		anchor := req.Anchor.NormalizeCoords()
+		seg.Anchor = &anchor
+	} else {
+		anchor := sp.Anchor
+		seg.Anchor = &anchor
+	}
+
+	published := s.hub.PublishCaption(seg)
+	if published.IsFinal && s.store != nil {
+		_ = s.store.UpsertSegment(published)
+	}
+	return published, nil
+}
+
 func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -1378,6 +1493,14 @@ func (s *Server) handleWSControlMessage(ctx context.Context, meta *wsSessionMeta
 		X              float64             `json:"x"`
 		Y              float64             `json:"y"`
 		Z              float64             `json:"z"`
+		// T25 caption.push injection frame (same contract as POST /api/v1/captions).
+		Text        string            `json:"text"`
+		Translation string            `json:"translation"`
+		Lang        string            `json:"lang"`
+		UtteranceID string            `json:"utterance_id"`
+		IsFinal     *bool             `json:"is_final"`
+		Confidence  float64           `json:"confidence"`
+		Anchor      *diarize.Anchor3D `json:"anchor"`
 	}
 	if err := json.Unmarshal(raw, &msg); err != nil {
 		sendDirect(hub.Event{
@@ -1394,6 +1517,25 @@ func (s *Server) handleWSControlMessage(ctx context.Context, meta *wsSessionMeta
 			Type: hub.EventPong,
 			TsMs: time.Now().UnixMilli(),
 		})
+
+	case "caption.push":
+		// T25 ingress frame: same injection core as POST /api/v1/captions. The
+		// resulting caption event is broadcast to every subscriber including this
+		// connection, so no separate ack frame is needed on success.
+		if _, err := s.injectCaption(captionPushRequest{
+			Text:        msg.Text,
+			Translation: msg.Translation,
+			SpeakerID:   msg.SpeakerID,
+			SpeakerName: msg.SpeakerName,
+			Lang:        msg.Lang,
+			TargetLang:  msg.TargetLang,
+			UtteranceID: msg.UtteranceID,
+			Confidence:  msg.Confidence,
+			IsFinal:     msg.IsFinal,
+			Anchor:      msg.Anchor,
+		}); err != nil {
+			sendDirect(hub.Event{Type: hub.EventError, TsMs: time.Now().UnixMilli(), Message: err.Error()})
+		}
 
 	case "session.hello":
 		if strings.TrimSpace(msg.SourceRole) != "" {
