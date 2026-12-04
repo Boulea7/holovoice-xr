@@ -97,6 +97,7 @@ class HoloVoiceController(
     @Volatile private var stopDrain: CompletableDeferred<Unit>? = null
     private var voiceprintStore: VoiceprintStore? = null
     private var onboardingStore: OnboardingGuideStore? = null
+    private var appearanceStore: CaptionAppearanceStore? = null
     private val onboardingMachine = OnboardingGuideMachine()
     private var mdnsDiscovery: MdnsDaemonDiscovery? = null
     private var initialized = false
@@ -238,6 +239,8 @@ class HoloVoiceController(
         voiceprintStore = store
         val guideStore = OnboardingGuideStore(appCtx)
         onboardingStore = guideStore
+        val appearanceStore = CaptionAppearanceStore(appCtx)
+        this.appearanceStore = appearanceStore
         val savedSpeakers = store.loadSpeakers()
         val savedConfig = HoloVoiceConfigStore.load(appCtx)
 
@@ -258,6 +261,7 @@ class HoloVoiceController(
                 micGranted = micGranted,
                 cameraGranted = cameraGranted,
             ),
+            appearance = appearanceStore.load(),
         )
 
         refreshOnDeviceModels()
@@ -303,6 +307,15 @@ class HoloVoiceController(
         if (startCaptionsAfter) {
             startCaptions(LaunchActivity::requestMicrophonePermission)
         }
+    }
+
+    // ---- T11 caption appearance & accessibility ----
+
+    /** Updates one or more appearance fields, clamps at the model boundary and persists. */
+    fun updateAppearance(transform: (dev.holovoice.xr.ui.CaptionAppearanceSettings) -> dev.holovoice.xr.ui.CaptionAppearanceSettings) {
+        val next = transform(_state.value.appearance).clamped()
+        _state.update { it.copy(appearance = next) }
+        appearanceStore?.save(next)
     }
 
     fun onMicrophonePermissionResult(granted: Boolean) {

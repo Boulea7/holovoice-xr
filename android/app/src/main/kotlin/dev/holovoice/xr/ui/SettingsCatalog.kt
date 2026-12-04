@@ -28,6 +28,7 @@ enum class SettingsSection(
 enum class SettingsAction {
     OPEN_PROVIDERS,
     TOGGLE_BILINGUAL,
+    OPEN_APPEARANCE,
     OPEN_VOICEPRINT,
     OPEN_COMPANION,
     OPEN_DETACHED_WINDOW,
@@ -92,6 +93,13 @@ object SettingsCatalog {
                 titleRes = R.string.settings_bilingual,
                 checked = state.providerConfig.bilingualEnabled,
                 iconRes = R.drawable.ic_hv_translate,
+            ),
+            SettingsRow.ActionRow(
+                id = "caption_appearance",
+                titleRes = R.string.settings_appearance,
+                action = SettingsAction.OPEN_APPEARANCE,
+                subtitleRes = R.string.settings_appearance_hint,
+                iconRes = R.drawable.ic_hv_spatial,
             ),
             SettingsRow.ActionRow(
                 id = "translation_config",

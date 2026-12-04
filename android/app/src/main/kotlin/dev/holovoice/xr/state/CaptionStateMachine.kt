@@ -84,6 +84,9 @@ data class HoloVoiceUiState(
     val statusBanner: String? = null,
     // T09 first-launch three-step guide (mic -> optional camera/face -> ready)
     val onboarding: OnboardingGuideState = OnboardingGuideState(),
+    // T11 caption appearance & accessibility (font/opacity/contrast/line-spacing/motion/palette)
+    val appearance: dev.holovoice.xr.ui.CaptionAppearanceSettings =
+        dev.holovoice.xr.ui.CaptionAppearanceSettings(),
 ) {
     val onDeviceModelsReady: Boolean get() = modelStatus.ready
     val missingModels: List<String> get() = modelStatus.missingFiles

@@ -38,6 +38,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.pico.spatial.ui.design.Slider
 import com.pico.spatial.ui.design.Text
 import dev.holovoice.xr.R
 import dev.holovoice.xr.state.HoloVoiceUiState
@@ -48,6 +49,8 @@ import dev.holovoice.xr.state.HoloVoiceUiState
  * windows/full stage, permissions/privacy), real Switch controls with selected state,
  * >= 60dp hit targets and gaze/focus hover rings. The privacy group opens an in-sheet
  * data-practices summary; the canonical hosted policy arrives with T07 (contract A-T10).
+ * T11 adds the caption appearance/accessibility panel (font, density, contrast, spacing,
+ * reduce motion, color-blind palette) with persisted settings.
  */
 @Composable
 fun GroupedSettingsSheet(
@@ -55,9 +58,11 @@ fun GroupedSettingsSheet(
     onClose: () -> Unit,
     onAction: (SettingsAction) -> Unit,
     onToggleBilingual: () -> Unit,
+    onAppearanceChange: (CaptionAppearanceSettings) -> Unit,
 ) {
     var page by remember { mutableStateOf(SettingsPageState()) }
     var privacyOpen by remember { mutableStateOf(false) }
+    var appearanceOpen by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -79,17 +84,24 @@ fun GroupedSettingsSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (page.openSection != null && !privacyOpen) {
+                if (page.openSection != null || privacyOpen || appearanceOpen) {
                     CaptionIconButton(
                         label = R.string.settings_back,
                         glyph = R.drawable.ic_hv_chevron_left,
                         active = false,
-                        onClick = { page = page.backToGroups() },
+                        onClick = {
+                            when {
+                                appearanceOpen -> appearanceOpen = false
+                                privacyOpen -> privacyOpen = false
+                                else -> page = page.backToGroups()
+                            }
+                        },
                     )
                 }
                 Text(
                     text = stringResource(
                         when {
+                            appearanceOpen -> R.string.settings_appearance
                             privacyOpen -> R.string.settings_privacy_title
                             page.openSection != null -> page.openSection!!.titleRes
                             else -> R.string.settings_title
@@ -109,6 +121,10 @@ fun GroupedSettingsSheet(
             }
 
             when {
+                appearanceOpen -> AppearancePanel(
+                    settings = state.appearance,
+                    onChange = onAppearanceChange,
+                )
                 privacyOpen -> PrivacySummaryContent(onBack = { privacyOpen = false })
                 page.openSection == null -> GroupList(onOpenGroup = { section -> page = page.open(section) })
                 else -> SectionRows(
@@ -117,6 +133,7 @@ fun GroupedSettingsSheet(
                     onRowClick = { row ->
                         when (row.action) {
                             SettingsAction.OPEN_PRIVACY_SUMMARY -> privacyOpen = true
+                            SettingsAction.OPEN_APPEARANCE -> appearanceOpen = true
                             SettingsAction.TOGGLE_BILINGUAL -> onToggleBilingual()
                             else -> onAction(row.action)
                         }
@@ -125,6 +142,138 @@ fun GroupedSettingsSheet(
                 )
             }
         }
+    }
+}
+
+/**
+ * T11 appearance & accessibility panel: font size, background density, line spacing sliders
+ * plus high-contrast / reduce-motion / color-blind-palette switches and a reset. Every change
+ * is persisted by the controller via CaptionAppearanceStore.
+ */
+@Composable
+private fun AppearancePanel(
+    settings: CaptionAppearanceSettings,
+    onChange: (CaptionAppearanceSettings) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin)) {
+        AppearanceSliderRow(
+            labelRes = R.string.settings_font_size,
+            value = settings.fontScale,
+            range = CaptionAppearanceSettings.FONT_SCALE_MIN..CaptionAppearanceSettings.FONT_SCALE_MAX,
+            display = "${(settings.fontScale * 100).toInt()}%",
+            onValueChange = { onChange(settings.copy(fontScale = it)) },
+        )
+        AppearanceSliderRow(
+            labelRes = R.string.settings_background_density,
+            value = settings.backgroundOpacity,
+            range = CaptionAppearanceSettings.BG_OPACITY_MIN..CaptionAppearanceSettings.BG_OPACITY_MAX,
+            display = "${(settings.backgroundOpacity * 100).toInt()}%",
+            onValueChange = { onChange(settings.copy(backgroundOpacity = it)) },
+        )
+        AppearanceSliderRow(
+            labelRes = R.string.settings_line_spacing,
+            value = settings.lineSpacingScale,
+            range = CaptionAppearanceSettings.LINE_SPACING_MIN..CaptionAppearanceSettings.LINE_SPACING_MAX,
+            display = "${(settings.lineSpacingScale * 100).toInt()}%",
+            onValueChange = { onChange(settings.copy(lineSpacingScale = it)) },
+        )
+        AppearanceSwitchRow(
+            labelRes = R.string.settings_high_contrast,
+            checked = settings.highContrast,
+            onToggle = { onChange(settings.copy(highContrast = !settings.highContrast)) },
+        )
+        AppearanceSwitchRow(
+            labelRes = R.string.settings_reduce_motion,
+            checked = settings.reduceMotion,
+            onToggle = { onChange(settings.copy(reduceMotion = !settings.reduceMotion)) },
+        )
+        AppearanceSwitchRow(
+            labelRes = R.string.settings_color_blind,
+            checked = settings.colorBlindPalette,
+            onToggle = { onChange(settings.copy(colorBlindPalette = !settings.colorBlindPalette)) },
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            CaptionButton(R.string.settings_appearance_reset, { onChange(CaptionAppearanceSettings()) })
+        }
+    }
+}
+
+@Composable
+private fun AppearanceSliderRow(
+    @androidx.annotation.StringRes labelRes: Int,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    display: String,
+    onValueChange: (Float) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .spatialGlass(RoundedCornerShape(HoloVoiceTokens.ChipCorner), HoloVoiceTokens.GlassSurface)
+            .padding(horizontal = 18.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = stringResource(labelRes),
+                style = HoloVoiceTokens.NameplateLabel,
+                color = HoloVoiceTokens.TextPrimary,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+            )
+            Text(
+                text = display,
+                style = HoloVoiceTokens.MetadataLabel,
+                color = HoloVoiceTokens.SelfSky,
+                maxLines = 1,
+            )
+        }
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = Modifier.fillMaxWidth().heightIn(min = HoloVoiceTokens.HitMin),
+            valueRange = range,
+        )
+    }
+}
+
+@Composable
+private fun AppearanceSwitchRow(
+    @androidx.annotation.StringRes labelRes: Int,
+    checked: Boolean,
+    onToggle: () -> Unit,
+) {
+    val interactions = remember { MutableInteractionSource() }
+    val focused by interactions.collectIsFocusedAsState()
+    val hovered by interactions.collectIsHoveredAsState()
+    val rim = if (focused || hovered || highContrastControls()) {
+        Modifier.border(2.dp, HoloVoiceTokens.SelfSky, RoundedCornerShape(HoloVoiceTokens.PillCorner))
+    } else {
+        Modifier
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = HoloVoiceTokens.HitMin)
+            .spatialGlass(RoundedCornerShape(HoloVoiceTokens.PillCorner), HoloVoiceTokens.GlassSurface)
+            .then(rim)
+            .clickable(interactionSource = interactions, indication = null, onClick = onToggle)
+            .semantics { selected = checked }
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Text(
+            text = stringResource(labelRes),
+            style = HoloVoiceTokens.NameplateLabel,
+            color = HoloVoiceTokens.TextPrimary,
+            modifier = Modifier.weight(1f),
+        )
+        HoloSwitch(checked = checked)
     }
 }
 

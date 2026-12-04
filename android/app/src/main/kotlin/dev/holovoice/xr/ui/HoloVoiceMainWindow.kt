@@ -272,6 +272,7 @@ fun HoloVoiceMainWindow(
                 state = state,
                 onClose = { controller.setOptionsOpen(false) },
                 onToggleBilingual = controller::toggleBilingual,
+                onAppearanceChange = { next -> controller.updateAppearance { next } },
                 onAction = { action ->
                     when (action) {
                         SettingsAction.OPEN_PROVIDERS -> {
@@ -298,6 +299,7 @@ fun HoloVoiceMainWindow(
                         SettingsAction.OPEN_APP_SETTINGS -> LaunchActivity.openAppSettings()
                         SettingsAction.TOGGLE_BILINGUAL,
                         SettingsAction.OPEN_PRIVACY_SUMMARY,
+                        SettingsAction.OPEN_APPEARANCE,
                         -> Unit // handled inside the sheet
                     }
                 },

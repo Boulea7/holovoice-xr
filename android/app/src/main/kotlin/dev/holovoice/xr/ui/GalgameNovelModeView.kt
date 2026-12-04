@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.ButtonDefaults
 import com.pico.spatial.ui.design.Text
@@ -51,9 +52,15 @@ fun GalgameNovelModeView(
 ) {
     val activeCaption = state.headlineCaption
     val activeSpeaker = state.speakers.firstOrNull { it.id == activeCaption?.speakerId }
-    val rawCrestColor = HoloVoiceTokens.parseSpeakerColor(
-        activeSpeaker?.colorHex ?: if (activeCaption?.isSelf == true) "#38BDF8" else "#A78BFA",
-    )
+    // T11: color-blind-safe preset remaps interlocutor colors at render time.
+    val crestHex = when {
+        activeSpeaker != null -> speakerDisplayHex(
+            state, activeSpeaker.id, activeSpeaker.colorHex, state.appearance,
+        )
+        activeCaption?.isSelf == true -> "#38BDF8"
+        else -> "#A78BFA"
+    }
+    val rawCrestColor = HoloVoiceTokens.parseSpeakerColor(crestHex)
     val crestColor by animateColorAsState(
         targetValue = rawCrestColor,
         animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessLow),
@@ -65,8 +72,9 @@ fun GalgameNovelModeView(
 
     // T01: one shared deterministic typewriter drives BOTH streaming char-by-char reveal and
     // the finalized-line typewriter (the reveal cursor chases growing partial text).
+    // T11: reduce-motion preference reveals the whole line immediately.
     val fullText = activeCaption?.text.orEmpty()
-    val reveal = rememberCaptionReveal(activeCaption)
+    val reveal = rememberCaptionReveal(activeCaption, reduceMotion = state.appearance.reduceMotion)
     val displayedText = if (fullText.isEmpty()) {
         stringResource(R.string.galgame_waiting)
     } else {
@@ -89,7 +97,9 @@ fun GalgameNovelModeView(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 state.speakers.take(5).forEach { spk ->
-                    val spColor = HoloVoiceTokens.parseSpeakerColor(spk.colorHex)
+                    val spColor = HoloVoiceTokens.parseSpeakerColor(
+                        speakerDisplayHex(state, spk.id, spk.colorHex, state.appearance),
+                    )
                     val isActive = spk.id == activeSpeaker?.id
                     Row(
                         modifier = Modifier
@@ -190,7 +200,11 @@ fun GalgameNovelModeView(
                 } else {
                     items(state.segments.asReversed(), key = { it.id }) { seg ->
                         val sp = state.speakers.firstOrNull { it.id == seg.speakerId }
-                        val spColor = HoloVoiceTokens.parseSpeakerColor(sp?.colorHex ?: "#A78BFA")
+                        val spColor = HoloVoiceTokens.parseSpeakerColor(
+                            speakerDisplayHex(
+                                state, seg.speakerId, sp?.colorHex ?: "#A78BFA", state.appearance,
+                            ),
+                        )
                         val quoted = bookmarkedIds.contains(seg.id)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -255,7 +269,7 @@ fun GalgameNovelModeView(
             modifier = Modifier
                 .fillMaxWidth()
                 .spatialGlass(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp, bottomStart = 24.dp, bottomEnd = 24.dp),
-                    HoloVoiceTokens.GlassSurfaceElevated, 3.dp)
+                    state.appearance.surfaceColor(HoloVoiceTokens.GlassSurfaceElevated), 3.dp)
                 .padding(horizontal = 28.dp, vertical = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -314,11 +328,21 @@ fun GalgameNovelModeView(
                 }
             }
 
-            // Streaming / locked original text
+            // Streaming / locked original text (T11: user font scale + line spacing + contrast)
             Text(
                 text = if (activeCaption?.isFinal == false) "$displayedText ▌" else displayedText,
-                style = if (activeCaption?.isFinal == false) HoloVoiceTokens.CaptionPartial else HoloVoiceTokens.CaptionGalgame,
-                color = HoloVoiceTokens.TextPrimary,
+                style = if (activeCaption?.isFinal == false) {
+                    HoloVoiceTokens.CaptionPartial.copy(
+                        fontSize = state.appearance.captionFontSizeSp(18f).sp,
+                        lineHeight = state.appearance.captionLineHeightSp(26f).sp,
+                    )
+                } else {
+                    HoloVoiceTokens.CaptionGalgame.copy(
+                        fontSize = state.appearance.captionFontSizeSp(21f).sp,
+                        lineHeight = state.appearance.captionLineHeightSp(30f).sp,
+                    )
+                },
+                color = state.appearance.primaryTextColor(HoloVoiceTokens.TextPrimary),
                 maxLines = 4,
             )
 
@@ -326,7 +350,10 @@ fun GalgameNovelModeView(
             if (state.providerConfig.bilingualEnabled && !activeCaption?.translation.isNullOrBlank()) {
                 Text(
                     text = activeCaption?.translation.orEmpty(),
-                    style = HoloVoiceTokens.TranslationBody,
+                    style = HoloVoiceTokens.TranslationBody.copy(
+                        fontSize = state.appearance.captionFontSizeSp(17f).sp,
+                        lineHeight = state.appearance.captionLineHeightSp(24f).sp,
+                    ),
                     color = crestColor.copy(alpha = 0.94f),
                     maxLines = 3,
                 )

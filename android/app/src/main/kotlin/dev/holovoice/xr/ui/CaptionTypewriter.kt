@@ -63,6 +63,12 @@ class CaptionTypewriter(
         return revealedChars
     }
 
+    /** Reveals the whole target immediately (T11 reduce-motion accessibility mode). */
+    fun revealAll(): Int {
+        revealedChars = targetText.length
+        return revealedChars
+    }
+
     /** The text currently visible (never more than the target). */
     fun displayedText(): String = targetText.take(revealedChars)
 
@@ -85,13 +91,18 @@ class CaptionTypewriter(
  * The clock effect is keyed by utterance id and final flag only, so streaming text updates do
  * not restart the reveal. While a line is streaming the loop keeps chasing a growing target;
  * once the caption is final the loop stops as soon as the typewriter has revealed the full line.
+ * When [reduceMotion] is set the full text is shown immediately (accessibility preference).
  */
 @Composable
-fun rememberCaptionReveal(caption: CaptionSegment?): CaptionTypewriter {
+fun rememberCaptionReveal(caption: CaptionSegment?, reduceMotion: Boolean = false): CaptionTypewriter {
     val typewriter = remember(caption?.utteranceId) { CaptionTypewriter() }
     typewriter.bind(caption?.utteranceId, caption?.text.orEmpty())
-    LaunchedEffect(typewriter, caption?.utteranceId, caption?.isFinal) {
+    LaunchedEffect(typewriter, caption?.utteranceId, caption?.isFinal, reduceMotion) {
         if (caption == null) return@LaunchedEffect
+        if (reduceMotion) {
+            typewriter.revealAll()
+            return@LaunchedEffect
+        }
         while (true) {
             typewriter.tick()
             if (caption.isFinal && typewriter.isFinished) break

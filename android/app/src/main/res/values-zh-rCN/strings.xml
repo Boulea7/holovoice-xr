@@ -75,6 +75,17 @@
     <string name="settings_privacy_title">隐私与数据说明</string>
     <string name="settings_privacy_body">HoloVoice 采集麦克风音频用于实时转写；开启相机定位时采集相机画面用于人脸锚定卡片。端侧处理时音频与 192 维声纹均留在头显；Mac/LAN 与云端档位仅把音频发送到你配置的守护进程或服务商。声纹保存在应用私有存储，可在「我的声纹」中清除。导出通过系统文件选择器保存，由你掌控。完整托管隐私政策发布后将在此处链接。</string>
 
+    <!-- T11 字幕外观与无障碍 -->
+    <string name="settings_appearance">字幕外观</string>
+    <string name="settings_appearance_hint">字号、对比、行距与说话人配色</string>
+    <string name="settings_font_size">字号</string>
+    <string name="settings_background_density">背景浓度</string>
+    <string name="settings_line_spacing">行距</string>
+    <string name="settings_high_contrast">高对比</string>
+    <string name="settings_reduce_motion">减弱动效</string>
+    <string name="settings_color_blind">色觉友好说话人配色</string>
+    <string name="settings_appearance_reset">恢复外观默认</string>
+
     <!-- 多模式 3D 说话人锚定 -->
     <string name="spatial_mr_title">实时字幕</string>
     <string name="anchor_mode_face">人脸追踪</string>
