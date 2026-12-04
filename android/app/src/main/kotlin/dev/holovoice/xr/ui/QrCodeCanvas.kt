@@ -12,7 +12,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -273,7 +272,7 @@ fun ScannableQrCodeCard(
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(18.dp))
-            .background(Color(0xFFF6F9FF))
+            .background(HoloVoiceTokens.QrPaper)
             .padding(14.dp),
     ) {
         Canvas(modifier = Modifier.size(qrSize)) {
@@ -284,7 +283,7 @@ fun ScannableQrCodeCard(
                 for (c in 0 until matrix.size) {
                     if (matrix.isDark(r, c)) {
                         drawRect(
-                            color = Color(0xFF0A101F),
+                            color = HoloVoiceTokens.QrInk,
                             topLeft = Offset((c + quiet) * cell, (r + quiet) * cell),
                             size = Size(cell + 0.5f, cell + 0.5f),
                         )

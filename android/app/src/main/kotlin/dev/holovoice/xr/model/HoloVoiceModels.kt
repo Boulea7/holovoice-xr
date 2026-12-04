@@ -243,6 +243,9 @@ data class CaptionSegment(
     val isFinal: Boolean = false,
     val confidence: Float = 0.94f,
     val emotion: String? = null,
+    // T17 — stable non-speech event ids (laughter/applause/music/cough/cry/breath/...),
+    // produced by the T24 on-device engine and (after the B protocol contract) server events.
+    val events: List<String> = emptyList(),
     val startMs: Long = 0L,
     val endMs: Long = 0L,
     val anchor: SpatialAnchor3D? = null,
@@ -250,6 +253,8 @@ data class CaptionSegment(
     val sourceRole: String? = null,
     val translatedPartial: Boolean = false,
     val retainedAtStop: Boolean = false,
+    // T15 — user corrected the transcript text in the editor; kept for history/export provenance.
+    val edited: Boolean = false,
 )
 
 enum class ConnectionStatus {
@@ -328,6 +333,8 @@ enum class ExportFormat(val extension: String, val mimeType: String, val label: 
     SRT("srt", "application/x-subrip", "SRT"),
     VTT("vtt", "text/vtt", "WebVTT"),
     MARKDOWN("md", "text/markdown", "Markdown"),
+    // T17 — screenplay / 台词本 plain-text script with speaker blocks, translations and event tags.
+    SCREENPLAY("txt", "text/plain", "Script"),
 }
 
 enum class VoiceprintStage {

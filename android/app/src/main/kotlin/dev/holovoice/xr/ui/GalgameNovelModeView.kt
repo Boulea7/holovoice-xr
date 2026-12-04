@@ -22,9 +22,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -33,13 +31,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.ButtonDefaults
 import com.pico.spatial.ui.design.Text
 import dev.holovoice.xr.R
 import dev.holovoice.xr.export.TranscriptFormatter
+import dev.holovoice.xr.model.CaptionSegment
 import dev.holovoice.xr.state.HoloVoiceUiState
-import kotlinx.coroutines.delay
 
 /**
  * Mode 2 — Immersive Bilingual Dialogue HUD (Galgame / MR translucent frame):
@@ -51,43 +50,45 @@ import kotlinx.coroutines.delay
 fun GalgameNovelModeView(
     state: HoloVoiceUiState,
     onToggleBacklog: () -> Unit,
+    onToggleBookmark: (CaptionSegment) -> Unit,
 ) {
     val activeCaption = state.headlineCaption
     val activeSpeaker = state.speakers.firstOrNull { it.id == activeCaption?.speakerId }
-    val rawCrestColor = HoloVoiceTokens.parseSpeakerColor(
-        activeSpeaker?.colorHex ?: if (activeCaption?.isSelf == true) "#38BDF8" else "#A78BFA",
-    )
+    // T11: color-blind-safe preset remaps interlocutor colors at render time.
+    val crestHex = when {
+        activeSpeaker != null -> speakerDisplayHex(
+            state, activeSpeaker.id, activeSpeaker.colorHex, state.appearance,
+        )
+        activeCaption?.isSelf == true -> "#38BDF8"
+        else -> "#A78BFA"
+    }
+    val rawCrestColor = HoloVoiceTokens.parseSpeakerColor(crestHex)
     val crestColor by animateColorAsState(
         targetValue = rawCrestColor,
         animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessLow),
         label = "galgameCrest",
     )
 
-    var bookmarkedIds by remember { mutableStateOf(setOf<String>()) }
-    val isBookmarked = activeCaption != null && bookmarkedIds.contains(activeCaption.id)
+    // T16: bookmarks live in controller state (persisted by BookmarkStore, exported with the
+    // transcript). A rolling partial is pinned through its locked final when one already exists.
+    val bookmarkTarget = activeCaption?.let { partial ->
+        state.segments.lastOrNull { it.utteranceId == partial.utteranceId && it.isFinal } ?: partial
+    }
+    val isBookmarked = bookmarkTarget != null && state.bookmarkedSegmentIds.contains(bookmarkTarget.id)
+    var metadataOpen by remember { mutableStateOf(false) }
 
+    // T01: one shared deterministic typewriter drives BOTH streaming char-by-char reveal and
+    // the finalized-line typewriter (the reveal cursor chases growing partial text).
+    // T11: reduce-motion preference reveals the whole line immediately.
     val fullText = activeCaption?.text.orEmpty()
-    var revealedChars by remember(activeCaption?.utteranceId, activeCaption?.isFinal) {
-        mutableIntStateOf(if (activeCaption?.isFinal == true) 0 else fullText.length)
-    }
-    LaunchedEffect(activeCaption?.utteranceId, fullText, activeCaption?.isFinal) {
-        if (activeCaption?.isFinal != true) {
-            revealedChars = fullText.length
-            return@LaunchedEffect
-        }
-        var current = revealedChars.coerceAtMost(fullText.length)
-        while (current < fullText.length) {
-            current = (current + 3).coerceAtMost(fullText.length)
-            revealedChars = current
-            delay(16L)
-        }
-    }
+    val reveal = rememberCaptionReveal(activeCaption, reduceMotion = state.appearance.reduceMotion)
     val displayedText = if (fullText.isEmpty()) {
         stringResource(R.string.galgame_waiting)
     } else {
-        fullText.take(revealedChars.coerceAtLeast(1))
+        reveal.displayedText().ifEmpty { fullText.first().toString() }
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.SpaceBetween,
@@ -104,7 +105,9 @@ fun GalgameNovelModeView(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 state.speakers.take(5).forEach { spk ->
-                    val spColor = HoloVoiceTokens.parseSpeakerColor(spk.colorHex)
+                    val spColor = HoloVoiceTokens.parseSpeakerColor(
+                        speakerDisplayHex(state, spk.id, spk.colorHex, state.appearance),
+                    )
                     val isActive = spk.id == activeSpeaker?.id
                     Row(
                         modifier = Modifier
@@ -130,15 +133,9 @@ fun GalgameNovelModeView(
                 }
             }
 
-            if (activeCaption != null) {
+            if (bookmarkTarget != null) {
                 Button(
-                    onClick = {
-                        bookmarkedIds = if (isBookmarked) {
-                            bookmarkedIds - activeCaption.id
-                        } else {
-                            bookmarkedIds + activeCaption.id
-                        }
-                    },
+                    onClick = { onToggleBookmark(bookmarkTarget) },
                     modifier = Modifier.heightIn(min = HoloVoiceTokens.HitMin),
                     size = ButtonDefaults.Regular,
                     colors = ButtonDefaults.buttonColors(
@@ -147,7 +144,7 @@ fun GalgameNovelModeView(
                     ),
                 ) {
                     Text(
-                        text = "${stringResource(if (isBookmarked) R.string.galgame_quoted else R.string.galgame_pin_quote)} (${bookmarkedIds.size})",
+                        text = "${stringResource(if (isBookmarked) R.string.galgame_quoted else R.string.galgame_pin_quote)} (${state.bookmarks.size})",
                         style = HoloVoiceTokens.MetadataLabel,
                         maxLines = 1,
                     )
@@ -205,8 +202,12 @@ fun GalgameNovelModeView(
                 } else {
                     items(state.segments.asReversed(), key = { it.id }) { seg ->
                         val sp = state.speakers.firstOrNull { it.id == seg.speakerId }
-                        val spColor = HoloVoiceTokens.parseSpeakerColor(sp?.colorHex ?: "#A78BFA")
-                        val quoted = bookmarkedIds.contains(seg.id)
+                        val spColor = HoloVoiceTokens.parseSpeakerColor(
+                            speakerDisplayHex(
+                                state, seg.speakerId, sp?.colorHex ?: "#A78BFA", state.appearance,
+                            ),
+                        )
+                        val quoted = state.bookmarkedSegmentIds.contains(seg.id)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -223,7 +224,7 @@ fun GalgameNovelModeView(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text(
                                         text = seg.speakerName,
                                         style = HoloVoiceTokens.NameplateLabel,
@@ -255,6 +256,12 @@ fun GalgameNovelModeView(
                                     )
                                 }
                             }
+                            CaptionIconButton(
+                                label = R.string.galgame_bookmark_toggle,
+                                glyph = R.drawable.ic_hv_pin,
+                                active = quoted,
+                                onClick = { onToggleBookmark(seg) },
+                            )
                         }
                     }
                 }
@@ -270,7 +277,7 @@ fun GalgameNovelModeView(
             modifier = Modifier
                 .fillMaxWidth()
                 .spatialGlass(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp, bottomStart = 24.dp, bottomEnd = 24.dp),
-                    HoloVoiceTokens.GlassSurfaceElevated, 3.dp)
+                    state.appearance.surfaceColor(HoloVoiceTokens.GlassSurfaceElevated), 3.dp)
                 .padding(horizontal = 28.dp, vertical = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -292,48 +299,40 @@ fun GalgameNovelModeView(
                     )
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
                     Text(
                         text = activeCaption?.speakerName ?: stringResource(R.string.app_name),
                         style = HoloVoiceTokens.TitleSpatial,
                         color = crestColor,
                         maxLines = 1,
                     )
-                    val stateTag = stringResource(
-                        if (activeCaption?.isFinal == false) R.string.galgame_streaming
-                        else R.string.galgame_locked,
-                    )
-                    val tierTag = stringResource(HoloVoiceTokens.tierLabelRes(state.activeComputeTier))
-                    Text(
-                        text = "$tierTag · $stateTag" + (activeCaption?.let { " · ${(it.confidence * 100).toInt()}%" } ?: ""),
-                        style = HoloVoiceTokens.MetadataLabel,
-                        color = HoloVoiceTokens.TextMetadata,
-                        maxLines = 1,
-                    )
                 }
 
-                Spacer(modifier = Modifier.weight(1f))
-
-                if (activeCaption != null) {
-                    Text(
-                        text = buildString {
-                            append(activeCaption.lang.uppercase())
-                            if (state.providerConfig.bilingualEnabled && !activeCaption.targetLang.isNullOrBlank()) {
-                                append(" → ")
-                                append(activeCaption.targetLang.uppercase())
-                            }
-                        },
-                        style = HoloVoiceTokens.MetadataLabel,
-                        color = HoloVoiceTokens.TextSecondary,
-                    )
-                }
+                // T16: operational telemetry (tier/state/confidence/language pair/azimuth) is
+                // no longer painted on the performance frame; it lives behind this metadata panel.
+                CaptionIconButton(
+                    label = R.string.galgame_metadata,
+                    glyph = R.drawable.ic_hv_info,
+                    active = metadataOpen,
+                    onClick = { metadataOpen = true },
+                )
             }
 
-            // Streaming / locked original text
+            // Streaming / locked original text (T11: user font scale + line spacing + contrast)
             Text(
                 text = if (activeCaption?.isFinal == false) "$displayedText ▌" else displayedText,
-                style = if (activeCaption?.isFinal == false) HoloVoiceTokens.CaptionPartial else HoloVoiceTokens.CaptionGalgame,
-                color = HoloVoiceTokens.TextPrimary,
+                style = if (activeCaption?.isFinal == false) {
+                    HoloVoiceTokens.CaptionPartial.copy(
+                        fontSize = state.appearance.captionFontSizeSp(18f).sp,
+                        lineHeight = state.appearance.captionLineHeightSp(26f).sp,
+                    )
+                } else {
+                    HoloVoiceTokens.CaptionGalgame.copy(
+                        fontSize = state.appearance.captionFontSizeSp(21f).sp,
+                        lineHeight = state.appearance.captionLineHeightSp(30f).sp,
+                    )
+                },
+                color = state.appearance.primaryTextColor(HoloVoiceTokens.TextPrimary),
                 maxLines = 4,
             )
 
@@ -341,11 +340,31 @@ fun GalgameNovelModeView(
             if (state.providerConfig.bilingualEnabled && !activeCaption?.translation.isNullOrBlank()) {
                 Text(
                     text = activeCaption?.translation.orEmpty(),
-                    style = HoloVoiceTokens.TranslationBody,
+                    style = HoloVoiceTokens.TranslationBody.copy(
+                        fontSize = state.appearance.captionFontSizeSp(17f).sp,
+                        lineHeight = state.appearance.captionLineHeightSp(24f).sp,
+                    ),
                     color = crestColor.copy(alpha = 0.94f),
                     maxLines = 3,
                 )
             }
+
+            // T17 emotion + laughter/applause/music event tags (localized chips).
+            CaptionEventChips(
+                events = activeCaption?.events ?: emptyList(),
+                emotion = activeCaption?.emotion,
+            )
         }
+    }
+
+    // T16 telemetry drawer (tier/state/confidence/language pair/azimuth/emotion).
+    if (metadataOpen) {
+        CaptionMetadataOverlay(
+            segment = bookmarkTarget,
+            speaker = activeSpeaker,
+            tier = state.activeComputeTier,
+            onClose = { metadataOpen = false },
+        )
+    }
     }
 }

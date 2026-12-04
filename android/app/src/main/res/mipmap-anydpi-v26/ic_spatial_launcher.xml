@@ -1,12 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- T18 brand redo: clean vector subtitle-bubble + radar mark (de-glitched analytic
+     geometry). The PXRC-Package-R1001 three-layer spatial assets stay declared in
+     res/values/drawables_3d.xml for the manifest icon.3d.list / icon.sdf.list
+     meta-data consumed by the PICO launcher; this adaptive icon is the standard
+     PackageManager launcher icon (API 26+; minSdk 32). -->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background android:drawable="@drawable/icon_3d_layer_0" />
-    <foreground>
-        <inset android:inset="4%">
-            <layer-list>
-                <item android:drawable="@drawable/icon_3d_layer_1" android:gravity="fill" />
-                <item android:drawable="@drawable/icon_3d_layer_2" android:gravity="fill" />
-            </layer-list>
-        </inset>
-    </foreground>
+    <background android:drawable="@drawable/ic_spatial_launcher_background" />
+    <foreground android:drawable="@drawable/ic_spatial_launcher_foreground" />
+    <monochrome android:drawable="@drawable/ic_spatial_launcher_monochrome" />
 </adaptive-icon>

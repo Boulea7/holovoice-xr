@@ -32,6 +32,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +74,10 @@ fun HoloVoiceMainWindow(
 
     val context = LocalContext.current
     val uiScope = rememberCoroutineScope()
+    // T14 microphone status capsule details overlay.
+    var micDetailsOpen by remember { mutableStateOf(false) }
+    // T15 speaker management panel.
+    var speakerManagerOpen by remember { mutableStateOf(false) }
     val onCapture = {
         if (state.sessionRequested || state.micStreaming) controller.stopSession()
         else controller.startCaptions(LaunchActivity::requestMicrophonePermission)
@@ -90,6 +96,7 @@ fun HoloVoiceMainWindow(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(stringResource(R.string.app_name), modifier = Modifier.weight(1f),
                                 style = HoloVoiceTokens.TitleSpatial, color = HoloVoiceTokens.TextPrimary)
+                            MicStatusCapsule(state = state, onClick = { micDetailsOpen = true })
                             OptionsControl(state, controller)
                         }
                     }
@@ -117,39 +124,13 @@ fun HoloVoiceMainWindow(
                                     )) { Text(stringResource(label), style = HoloVoiceTokens.NameplateLabel, maxLines = 1) }
                             }
                         }
+                        MicStatusCapsule(state = state, onClick = { micDetailsOpen = true })
                         if (!compact) OptionsControl(state, controller)
                     }
                 }
             }
-            if (state.optionsOpen) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().spatialGlass(RoundedCornerShape(20.dp), HoloVoiceTokens.GlassSurfaceElevated, 3.dp).padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(captureSourceLabel(state), style = HoloVoiceTokens.MetadataLabel,
-                        color = HoloVoiceTokens.TextSecondary, modifier = Modifier.padding(horizontal = 10.dp))
-                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        CaptionButton(R.string.action_providers, { controller.setOptionsOpen(false)
-                            controller.openProviderModal() })
-                        CaptionButton(if (state.providerConfig.bilingualEnabled) R.string.action_bilingual_on
-                            else R.string.action_bilingual_off, controller::toggleBilingual)
-                        CaptionButton(R.string.action_register_voice, { controller.setOptionsOpen(false)
-                            controller.openVoiceprintModal() })
-                        CaptionButton(R.string.action_phone_companion, { controller.setOptionsOpen(false)
-                            spatial.openCompanionModal(controller) })
-                    }
-                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        CaptionButton(R.string.action_popout_transcript, { controller.setOptionsOpen(false)
-                            HoloVoiceOsHooks.openDetachedTranscriptWindow(context) })
-                        CaptionButton(R.string.action_full_stage, { controller.setOptionsOpen(false)
-                            uiScope.launch { HoloVoiceOsHooks.openFullMrStage(context) } })
-                        if (!state.cameraPermissionGranted) {
-                            CaptionButton(R.string.perm_grant_camera, { LaunchActivity.requestCameraPermission() })
-                        }
-                        CaptionButton(R.string.perm_system_settings, { LaunchActivity.openAppSettings() })
-                    }
-                }
-            }
+            // T10: the gear opens the grouped settings page rendered as an overlay below; the
+            // old horizontal quick-button popover is removed (all actions live in the six groups).
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -180,11 +161,13 @@ fun HoloVoiceMainWindow(
                             onCapture = onCapture,
                             onOpenProviders = controller::openProviderModal,
                             onRefreshModels = controller::refreshOnDeviceModels,
+                            onOpenAppSettings = { LaunchActivity.openAppSettings() },
                         )
 
                         DisplayMode.GALGAME_VN -> GalgameNovelModeView(
                             state = state,
                             onToggleBacklog = controller::toggleGalgameBacklog,
+                            onToggleBookmark = controller::toggleBookmarkSegment,
                         )
 
                         DisplayMode.FEISHU_CALM -> FeishuCalmTranscriptView(
@@ -200,6 +183,8 @@ fun HoloVoiceMainWindow(
                             onExport = controller::exportTranscript,
                             onSaveExport = controller::saveExportPreview,
                             onCloseExportPreview = controller::closeExportPreview,
+                            onEditCaption = controller::editCaptionText,
+                            onOpenSpeakerManagement = { speakerManagerOpen = true },
                         )
                     }
                 }
@@ -263,7 +248,112 @@ fun HoloVoiceMainWindow(
                     }
                     if (!controller.state.value.sessionRequested) controller.startCaptions()
                 },
+                onOpenPairingCode = {
+                    // T13: the six-digit code remains the primary pairing path; jump to the
+                    // Speech and translation sheet where the code/token fields live.
+                    spatial.closeCompanionModal()
+                    controller.openProviderModal()
+                },
                 onClose = spatial::closeCompanionModal,
+            )
+        }
+
+        // T14 microphone status capsule details (occupancy, level, routing entry, no-monitor note).
+        AnimatedVisibility(
+            visible = micDetailsOpen,
+            enter = modalEnter,
+            exit = modalExit,
+        ) {
+            MicStatusDetailsOverlay(
+                state = state,
+                onClose = { micDetailsOpen = false },
+            )
+        }
+
+        // T15 speaker management (rename / color / merge).
+        AnimatedVisibility(
+            visible = speakerManagerOpen,
+            enter = modalEnter,
+            exit = modalExit,
+        ) {
+            SpeakerManagementSheet(
+                state = state,
+                onClose = { speakerManagerOpen = false },
+                onRename = controller::renameSpeakerQuick,
+                onSetColor = controller::setSpeakerColor,
+                onMerge = controller::mergeSpeakers,
+            )
+        }
+
+        // T09 first-launch three-step guide (mic -> optional camera/face -> ready).
+        AnimatedVisibility(
+            visible = state.onboarding.visible,
+            enter = modalEnter,
+            exit = modalExit,
+        ) {
+            OnboardingGuideOverlay(
+                state = state,
+                onRequestMicrophone = { LaunchActivity.requestMicrophonePermission() },
+                onRequestCamera = { LaunchActivity.requestCameraPermission() },
+                onSkipCamera = controller::skipOnboardingCamera,
+                onNext = controller::advanceOnboarding,
+                onStart = { controller.finishOnboarding(startCaptionsAfter = true) },
+                onDismiss = { controller.finishOnboarding(startCaptionsAfter = false) },
+                onOpenAppSettings = { LaunchActivity.openAppSettings() },
+                onRefreshModels = controller::refreshOnDeviceModels,
+                onOpenProviders = controller::openProviderModal,
+            )
+        }
+
+        // T10 grouped settings page (gear); Back is intercepted by SpatialAnchoringCoordinator
+        // and closes state.optionsOpen via handleBackDismiss.
+        AnimatedVisibility(
+            visible = state.optionsOpen,
+            enter = modalEnter,
+            exit = modalExit,
+        ) {
+            GroupedSettingsSheet(
+                state = state,
+                onClose = { controller.setOptionsOpen(false) },
+                onToggleBilingual = controller::toggleBilingual,
+                onAppearanceChange = { next -> controller.updateAppearance { next } },
+                onRecognitionLanguageChange = controller::setRecognitionLanguage,
+                onSaveHotwords = controller::saveHotwords,
+                onAction = { action ->
+                    when (action) {
+                        SettingsAction.OPEN_PROVIDERS -> {
+                            controller.setOptionsOpen(false)
+                            controller.openProviderModal()
+                        }
+                        SettingsAction.OPEN_VOICEPRINT -> {
+                            controller.setOptionsOpen(false)
+                            controller.openVoiceprintModal()
+                        }
+                        SettingsAction.OPEN_SPEAKERS -> {
+                            controller.setOptionsOpen(false)
+                            speakerManagerOpen = true
+                        }
+                        SettingsAction.OPEN_COMPANION -> {
+                            controller.setOptionsOpen(false)
+                            spatial.openCompanionModal(controller)
+                        }
+                        SettingsAction.OPEN_DETACHED_WINDOW -> {
+                            controller.setOptionsOpen(false)
+                            HoloVoiceOsHooks.openDetachedTranscriptWindow(context)
+                        }
+                        SettingsAction.OPEN_FULL_STAGE -> {
+                            controller.setOptionsOpen(false)
+                            uiScope.launch { HoloVoiceOsHooks.openFullMrStage(context) }
+                        }
+                        SettingsAction.REQUEST_CAMERA -> LaunchActivity.requestCameraPermission()
+                        SettingsAction.OPEN_APP_SETTINGS -> LaunchActivity.openAppSettings()
+                        SettingsAction.TOGGLE_BILINGUAL,
+                        SettingsAction.OPEN_PRIVACY_SUMMARY,
+                        SettingsAction.OPEN_APPEARANCE,
+                        SettingsAction.OPEN_RECOGNITION,
+                        -> Unit // handled inside the sheet
+                    }
+                },
             )
         }
     }
@@ -372,8 +462,10 @@ fun DetachedTranscriptWindow(
     modifier: Modifier = Modifier,
 ) {
     val state by controller.state.collectAsState()
+    var speakerManagerOpen by remember { mutableStateOf(false) }
+    Box(modifier = modifier.fillMaxSize()) {
     Column(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize().spatialGlass(RoundedCornerShape(HoloVoiceTokens.OuterCorner), HoloVoiceTokens.Window)
             .padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(HoloVoiceTokens.GapMin),
@@ -419,8 +511,20 @@ fun DetachedTranscriptWindow(
             onExport = controller::exportTranscript,
             onSaveExport = controller::saveExportPreview,
             onCloseExportPreview = controller::closeExportPreview,
+            onEditCaption = controller::editCaptionText,
+            onOpenSpeakerManagement = { speakerManagerOpen = true },
             isDetachedWindow = true,
         )
+    }
+        if (speakerManagerOpen) {
+            SpeakerManagementSheet(
+                state = state,
+                onClose = { speakerManagerOpen = false },
+                onRename = controller::renameSpeakerQuick,
+                onSetColor = controller::setSpeakerColor,
+                onMerge = controller::mergeSpeakers,
+            )
+        }
     }
 }
 
@@ -469,6 +573,7 @@ fun FullMrStageContent(
                 onCapture = onCapture,
                 onOpenProviders = controller::openProviderModal,
                 onRefreshModels = controller::refreshOnDeviceModels,
+                onOpenAppSettings = { LaunchActivity.openAppSettings() },
                 isFullStage = true,
             )
         }

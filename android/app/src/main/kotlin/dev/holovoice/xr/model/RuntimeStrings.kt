@@ -197,6 +197,10 @@ object RuntimeStrings {
     fun rememberedSpeakerBanner(name: String): String =
         if (isChinese()) "已记住此人声音：$name" else "Remembered voice as $name"
 
+    fun speakersMergedBanner(sourceName: String, targetName: String): String =
+        if (isChinese()) "已将「$sourceName」合并到「$targetName」"
+        else "Merged \"$sourceName\" into \"$targetName\""
+
     fun voiceEnrolledBanner(dim: Int, percent: Int): String =
         if (isChinese()) "我的声纹已录入（CAM++ ${dim}维 · ${percent}%）"
         else "My Voice enrolled (CAM++ ${dim}d · ${percent}%)"

@@ -23,7 +23,7 @@ internal data class TranscriptDocument(val name: String, val format: ExportForma
 
     companion object {
         private val clock = DateTimeFormatter.ofPattern("uuuuMMdd-HHmmss", Locale.ROOT)
-        private val valid = Regex("HoloVoice-[0-9]{8}-[0-9]{6}-[0-9a-f]{8}\\.(srt|vtt|md)")
+        private val valid = Regex("HoloVoice-[0-9]{8}-[0-9]{6}-[0-9a-f]{8}\\.(srt|vtt|md|txt)")
 
         fun create(format: ExportFormat, text: String, now: Instant = Instant.now()): TranscriptDocument {
             val time = clock.format(now.atZone(ZoneId.systemDefault()))

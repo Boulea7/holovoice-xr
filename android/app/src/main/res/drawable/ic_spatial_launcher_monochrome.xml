@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- T18 monochrome layer for Android 13+ themed launcher icons. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M 20.04 54.00 A 33.96 33.96 0 1 0 87.96 54.00 A 33.96 33.96 0 1 0 20.04 54.00 Z" android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="2.74"/>
+    <path android:pathData="M 30.16 54.00 A 23.84 23.84 0 1 0 77.84 54.00 A 23.84 23.84 0 1 0 30.16 54.00 Z" android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="2.11"/>
+    <path android:pathData="M 73.30 27.95 A 2.53 2.53 0 1 0 78.36 27.95 A 2.53 2.53 0 1 0 73.30 27.95 Z" android:fillColor="#FFFFFFFF"/>
+    <path android:pathData="M 43.87 39.02 H 43.87 A 2.53 2.53 0 0 1 46.40 41.55 V 50.62 A 2.53 2.53 0 0 1 43.87 53.15 H 43.87 A 2.53 2.53 0 0 1 41.34 50.62 V 41.55 A 2.53 2.53 0 0 1 43.87 39.02 Z" android:fillColor="#FFFFFFFF"/>
+    <path android:pathData="M 54.00 34.38 H 54.01 A 2.95 2.95 0 0 1 56.96 37.33 V 55.69 A 2.95 2.95 0 0 1 54.01 58.64 H 54.00 A 2.95 2.95 0 0 1 51.05 55.69 V 37.33 A 2.95 2.95 0 0 1 54.00 34.38 Z" android:fillColor="#FFFFFFFF"/>
+    <path android:pathData="M 64.12 38.18 H 64.12 A 2.53 2.53 0 0 1 66.65 40.71 V 50.63 A 2.53 2.53 0 0 1 64.12 53.16 H 64.12 A 2.53 2.53 0 0 1 61.59 50.63 V 40.71 A 2.53 2.53 0 0 1 64.12 38.18 Z" android:fillColor="#FFFFFFFF"/>
+    <path android:pathData="M 35.65 56.74 H 72.35 A 5.91 5.91 0 0 1 78.26 62.65 V 70.24 A 5.91 5.91 0 0 1 72.35 76.15 H 35.65 A 5.91 5.91 0 0 1 29.74 70.24 V 62.65 A 5.91 5.91 0 0 1 35.65 56.74 ZM 38.49 61.59 H 61.91 A 1.37 1.37 0 0 1 63.28 62.96 V 62.96 A 1.37 1.37 0 0 1 61.91 64.33 H 38.49 A 1.37 1.37 0 0 1 37.12 62.96 V 62.96 A 1.37 1.37 0 0 1 38.49 61.59 ZM 38.49 68.55 H 55.58 A 1.37 1.37 0 0 1 56.95 69.92 V 69.92 A 1.37 1.37 0 0 1 55.58 71.29 H 38.49 A 1.37 1.37 0 0 1 37.12 69.92 V 69.92 A 1.37 1.37 0 0 1 38.49 68.55 Z" android:fillColor="#FFFFFFFF" android:fillType="evenOdd"/>
+</vector>

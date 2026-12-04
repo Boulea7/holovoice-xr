@@ -74,17 +74,19 @@ class MdnsDaemonDiscovery(
 
                     override fun onServiceResolved(info: NsdServiceInfo) {
                         val host = info.host?.hostAddress ?: return
-                        val port = info.port.takeIf { it > 0 } ?: 9488
+                        val port = info.port.takeIf { it > 0 } ?: LanEndpoints.DEFAULT_DAEMON_PORT
                         val attrs = info.attributes.orEmpty()
                         val provider = attrs["provider"]?.toString(StandardCharsets.UTF_8) ?: "local"
                         val version = attrs["version"]?.toString(StandardCharsets.UTF_8).orEmpty()
                         val auth = attrs["auth"]?.toString(StandardCharsets.UTF_8).orEmpty()
-                        val formattedHost = if (host.contains(":")) "[$host]" else host
+                        // Canonical construction (IPv6 brackets + default port) shared with
+                        // the URL/policy tests; the transport rewrites private IP literals
+                        // to NSC policy aliases before OkHttp enforces cleartext policy.
                         val daemon = DiscoveredDaemon(
                             name = info.serviceName,
                             host = host,
                             port = port,
-                            url = "http://$formattedHost:$port",
+                            url = LanEndpoints.daemonHttpUrl(host, port),
                             provider = provider,
                             version = version,
                             authRequired = auth.equals("bearer", ignoreCase = true),

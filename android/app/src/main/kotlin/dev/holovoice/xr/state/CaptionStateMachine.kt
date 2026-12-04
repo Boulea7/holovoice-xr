@@ -1,5 +1,6 @@
 package dev.holovoice.xr.state
 
+import dev.holovoice.xr.audio.MicStatus
 import dev.holovoice.xr.diarize.SpeakerClusteringEngine
 import dev.holovoice.xr.export.TranscriptFormatter
 import dev.holovoice.xr.export.ExportSaveState
@@ -49,6 +50,8 @@ data class HoloVoiceUiState(
     val optionsOpen: Boolean = false,
     val phoneCompanionEndpoint: String? = null,
     val phoneCompanionPairingUrl: String? = null,
+    // T13 QR trust state: resolved LAN base, same-subnet hint and reachability classification.
+    val pairingQr: PairingQrState = PairingQrState(),
     val translatorReachable: Boolean = false,
     val translatorStatusDetail: String = RuntimeStrings.translatorChecking(),
     val vadActive: Boolean = false,
@@ -66,6 +69,10 @@ data class HoloVoiceUiState(
     val loadingModels: Boolean = false,
     val micStreaming: Boolean = false,
     val micRmsLevel: Float = 0f,
+    // T14 microphone occupancy/focus/coexistence status for the main-chrome mic capsule.
+    val micStatus: MicStatus = MicStatus(),
+    // T17 explicit recognition language + hotword/terminology vocabulary (persisted by A store).
+    val recognition: RecognitionPreferences = RecognitionPreferences(),
     // Galgame / Visual Novel MR state
     val galgameBacklogOpen: Boolean = false,
     // Feishu Calm Live-Captions & Transcript Drawer state
@@ -82,9 +89,19 @@ data class HoloVoiceUiState(
     val voiceprintModal: VoiceprintOnboardingState = VoiceprintOnboardingState(),
     val providerModal: ProviderModalState = ProviderModalState(),
     val statusBanner: String? = null,
+    // T09 first-launch three-step guide (mic -> optional camera/face -> ready)
+    val onboarding: OnboardingGuideState = OnboardingGuideState(),
+    // T11 caption appearance & accessibility (font/opacity/contrast/line-spacing/motion/palette)
+    val appearance: dev.holovoice.xr.ui.CaptionAppearanceSettings =
+        dev.holovoice.xr.ui.CaptionAppearanceSettings(),
+    // T16 pinned quotes live in controller state and are persisted by BookmarkStore.
+    val bookmarks: List<Bookmark> = emptyList(),
 ) {
     val onDeviceModelsReady: Boolean get() = modelStatus.ready
     val missingModels: List<String> get() = modelStatus.missingFiles
+
+    /** Segment ids currently pinned; used by the galgame frame, backlog rows and export markers. */
+    val bookmarkedSegmentIds: Set<String> get() = bookmarks.mapTo(HashSet()) { it.segmentId }
 
     val activeInterlocutors: List<SpeakerProfile>
         get() = speakers.filter { !it.isSelf }
@@ -603,6 +620,35 @@ class CaptionStateMachine(
     fun toggleGalgameBacklog(state: HoloVoiceUiState): HoloVoiceUiState =
         state.copy(galgameBacklogOpen = !state.galgameBacklogOpen)
 
+    /**
+     * T16 — pin/unpin a caption turn. Pinning stores a self-contained [Bookmark] record so the
+     * quote survives transcript trimming and process restart; toggling the same segment removes it.
+     */
+    fun toggleBookmark(
+        state: HoloVoiceUiState,
+        segment: CaptionSegment,
+        nowMs: Long = System.currentTimeMillis(),
+    ): HoloVoiceUiState {
+        if (state.bookmarks.any { it.segmentId == segment.id }) {
+            return state.copy(bookmarks = state.bookmarks.filterNot { it.segmentId == segment.id })
+        }
+        val record = Bookmark(
+            segmentId = segment.id,
+            utteranceId = segment.utteranceId,
+            speakerId = segment.speakerId,
+            speakerName = segment.speakerName.ifBlank { segment.speakerId },
+            text = segment.text,
+            translation = segment.translation,
+            startMs = segment.startMs,
+            createdAtMs = nowMs,
+        )
+        return state.copy(bookmarks = (state.bookmarks + record).takeLast(BookmarkStore.MAX_BOOKMARKS))
+    }
+
+    /** Restores persisted bookmarks after process start (store load is best-effort). */
+    fun restoreBookmarks(state: HoloVoiceUiState, bookmarks: List<Bookmark>): HoloVoiceUiState =
+        state.copy(bookmarks = bookmarks.distinctBy { it.segmentId }.takeLast(BookmarkStore.MAX_BOOKMARKS))
+
     // ---- Feishu Calm Transcript Drawer Helpers ----
 
     fun toggleTranscriptDrawer(state: HoloVoiceUiState): HoloVoiceUiState =
@@ -659,11 +705,118 @@ class CaptionStateMachine(
     fun cancelRenameSpeaker(state: HoloVoiceUiState): HoloVoiceUiState =
         state.copy(renameSpeakerId = null, renameDraft = "")
 
+    // ---- T15 caption editing & speaker management ----
+
+    /**
+     * Corrects the text of a finalized transcript segment (edit entry on transcript rows).
+     * Blank edits are ignored; the segment is flagged [CaptionSegment.edited] so history/export
+     * can keep provenance. Partial rows are not editable here (they are still being recognized).
+     */
+    fun editSegmentText(state: HoloVoiceUiState, segmentId: String, newText: String): HoloVoiceUiState {
+        val cleaned = newText.trim()
+        if (cleaned.isEmpty()) return state
+        var changed = false
+        val updatedSegments = state.segments.map { seg ->
+            if (seg.id == segmentId && seg.text != cleaned) {
+                changed = true
+                seg.copy(text = cleaned, edited = true)
+            } else {
+                seg
+            }
+        }
+        if (!changed) return state
+        return state.copy(segments = updatedSegments)
+    }
+
+    /** Sets a user-chosen speaker color (hex `#RRGGBB`); render-time color-blind remap still applies. */
+    fun setSpeakerColor(state: HoloVoiceUiState, speakerId: String, colorHex: String): HoloVoiceUiState {
+        val cleaned = colorHex.trim()
+        if (!cleaned.matches(Regex("^#[0-9A-Fa-f]{6}$"))) return state
+        return state.copy(
+            speakers = state.speakers.map { sp ->
+                if (sp.id == speakerId) sp.copy(colorHex = cleaned.uppercase()) else sp
+            },
+        )
+    }
+
+    /**
+     * Merges [sourceId] into [targetId] for manual unknown-speaker clustering: every segment,
+     * rolling partial and bookmark record attributed to the source is re-attributed to the target
+     * (taking the target's display name), profiles are combined (embedding/enrollment/anchor/
+     * activity) and the source profile is removed. This is the A-side merge; daemon/WS
+     * propagation uses the existing `speaker.merge` protocol frame via the B-owned client
+     * (contract A-T15).
+     */
+    fun mergeSpeakers(state: HoloVoiceUiState, sourceId: String, targetId: String): HoloVoiceUiState {
+        if (sourceId == targetId) return state
+        val source = state.speakers.firstOrNull { it.id == sourceId } ?: return state
+        val target = state.speakers.firstOrNull { it.id == targetId } ?: return state
+
+        val mergedTarget = target.copy(
+            name = target.name.ifBlank { source.name },
+            role = if (target.isSelf || source.isSelf) SpeakerRole.SELF else target.role,
+            enrolled = target.enrolled || source.enrolled,
+            confidence = maxOf(target.confidence, source.confidence),
+            voiceprintVector = target.voiceprintVector.takeIf { it.isNotEmpty() } ?: source.voiceprintVector,
+            anchor = if (target.anchor.pinned) target.anchor else source.anchor,
+            active = target.active || source.active,
+            lastSpokeMs = maxOf(target.lastSpokeMs, source.lastSpokeMs),
+        )
+
+        val reattribute: (CaptionSegment) -> CaptionSegment = { seg ->
+            if (seg.speakerId == sourceId) {
+                seg.copy(speakerId = targetId, speakerName = mergedTarget.name, isSelf = mergedTarget.isSelf)
+            } else {
+                seg
+            }
+        }
+        val updatedSegments = state.segments.map(reattribute)
+        val updatedPartials = state.activePartialBySpeaker.mapValues { (id, seg) ->
+            if (id == sourceId) reattribute(seg) else seg
+        }.let { map ->
+            // Fold a source-keyed partial into the target key (target key wins on collision).
+            val result = LinkedHashMap<String, CaptionSegment>()
+            map.forEach { (id, seg) ->
+                val key = if (id == sourceId) targetId else id
+                val existing = result[key]
+                result[key] = if (existing == null || seg.endMs >= existing.endMs) seg else existing
+            }
+            result
+        }
+        val updatedBookmarks = state.bookmarks.map { b ->
+            if (b.speakerId == sourceId) {
+                b.copy(speakerId = targetId, speakerName = mergedTarget.name)
+            } else {
+                b
+            }
+        }
+        val updatedSpeakers = state.speakers
+            .filterNot { it.id == sourceId }
+            .map { if (it.id == targetId) mergedTarget else it }
+
+        return recomputeProjections(
+            state.copy(
+                speakers = updatedSpeakers,
+                segments = updatedSegments,
+                activePartialBySpeaker = updatedPartials,
+                bookmarks = updatedBookmarks,
+                selectedSpeakerFilterId = if (state.selectedSpeakerFilterId == sourceId) {
+                    targetId
+                } else {
+                    state.selectedSpeakerFilterId
+                },
+                renameSpeakerId = if (state.renameSpeakerId == sourceId) null else state.renameSpeakerId,
+                statusBanner = RuntimeStrings.speakersMergedBanner(source.name, mergedTarget.name),
+            ),
+        )
+    }
+
     fun generateExportPreview(state: HoloVoiceUiState, format: ExportFormat): HoloVoiceUiState {
         val content = TranscriptFormatter.format(
             segments = state.filteredTranscript,
             format = format,
             includeTranslation = state.providerConfig.bilingualEnabled,
+            bookmarkedIds = state.bookmarkedSegmentIds,
         )
         return state.copy(
             exportPreviewFormat = format,
@@ -898,10 +1051,17 @@ class CaptionStateMachine(
         val existingById = existing.associateBy { it.id }
         val merged = incoming.map { sp ->
             val local = existingById[sp.id]
-            if (local != null && sp.voiceprintVector.isEmpty() && local.voiceprintVector.isNotEmpty()) {
-                sp.copy(voiceprintVector = local.voiceprintVector, enrolled = sp.enrolled || local.enrolled)
-            } else {
-                sp
+            when {
+                // Preserve the local CAM++ centroid and the user-customized/render color across
+                // daemon snapshots; the server owns names/roles but the headset owns presentation.
+                local != null && (sp.voiceprintVector.isEmpty() || local.colorHex != sp.colorHex) -> sp.copy(
+                    voiceprintVector = if (sp.voiceprintVector.isNotEmpty()) sp.voiceprintVector else local.voiceprintVector,
+                    enrolled = sp.enrolled || local.enrolled,
+                    colorHex = local.colorHex,
+                )
+                local != null && sp.voiceprintVector.isEmpty() && local.voiceprintVector.isNotEmpty() ->
+                    sp.copy(voiceprintVector = local.voiceprintVector, enrolled = sp.enrolled || local.enrolled)
+                else -> sp
             }
         }
         return if (merged.any { it.isSelf }) merged else listOf(existing.firstOrNull { it.isSelf } ?: SpeakerClusteringEngine.defaultSelfSpeaker()) + merged

@@ -45,6 +45,47 @@
     <string name="perm_camera_granted">Camera Face Anchor Ready</string>
     <string name="perm_camera_optional_hint">Camera off? Gaze-Pin WorldAnchor &amp; Radial Seat Map are always ready.</string>
 
+    <!-- T09 First-launch three-step guide -->
+    <string name="onboarding_step_indicator">Step %1$d of 3</string>
+    <string name="onboarding_mic_title">Enable the microphone</string>
+    <string name="onboarding_mic_body">Live captions start from real microphone speech. You can choose on-device offline processing or your own Mac/LAN daemon later in Speech and translation.</string>
+    <string name="onboarding_camera_title">Camera for speaker placement (optional)</string>
+    <string name="onboarding_camera_body">The camera tracks faces so each bilingual card sits below the person speaking. Video stays on the headset. Skip it to use Gaze Pin, Radial Seat Map or the bottom HUD.</string>
+    <string name="onboarding_ready_title">Ready to capture</string>
+    <string name="onboarding_ready_body">Press Start captions and speak naturally. Use Caption position to switch face tracking, gaze pin, seats or bottom follow at any time.</string>
+    <string name="onboarding_skip_camera">Skip camera</string>
+    <string name="onboarding_next">Next</string>
+    <string name="onboarding_explore">Explore first</string>
+    <string name="onboarding_recovery_title">Microphone permission is off</string>
+
+    <!-- T10 Grouped settings page -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_back">Back to settings groups</string>
+    <string name="settings_section_source">Speech source and backend</string>
+    <string name="settings_section_captions">Captions and translation</string>
+    <string name="settings_section_voiceprint">Voiceprint</string>
+    <string name="settings_section_phone">Phone companion</string>
+    <string name="settings_section_window">Windows and mixed reality</string>
+    <string name="settings_section_privacy">Permissions and privacy</string>
+    <string name="settings_bilingual">Bilingual translation</string>
+    <string name="settings_voiceprint_enrolled">Voiceprint enrolled</string>
+    <string name="settings_voiceprint_not_enrolled">No voiceprint yet</string>
+    <string name="settings_phone_connected">Phone microphone connected</string>
+    <string name="settings_privacy_policy">Privacy and data</string>
+    <string name="settings_privacy_title">Privacy and data practices</string>
+    <string name="settings_privacy_body">HoloVoice captures microphone audio for live transcription and, when camera placement is enabled, camera frames for face-anchored cards. On-device processing keeps audio and the 192-dimensional voiceprint on the headset; Mac/LAN and cloud tiers send audio only to the daemon or providers you configure. The voiceprint is stored in app-private storage and can be cleared from My Voice. Exports are saved through the system file picker under your control. The full hosted privacy policy is linked here once published.</string>
+
+    <!-- T11 Caption appearance & accessibility -->
+    <string name="settings_appearance">Caption appearance</string>
+    <string name="settings_appearance_hint">Font size, contrast, spacing and speaker colors</string>
+    <string name="settings_font_size">Font size</string>
+    <string name="settings_background_density">Background density</string>
+    <string name="settings_line_spacing">Line spacing</string>
+    <string name="settings_high_contrast">High contrast</string>
+    <string name="settings_reduce_motion">Reduce motion</string>
+    <string name="settings_color_blind">Color-blind-friendly speaker colors</string>
+    <string name="settings_appearance_reset">Reset appearance</string>
+
     <!-- Multi-Mode 3D Spatial MR Anchoring -->
     <string name="spatial_mr_title">Live captions</string>
     <string name="anchor_mode_face">Face Track</string>
@@ -87,6 +128,21 @@
     <string name="galgame_pin_quote">Pin Quote</string>
     <string name="galgame_quoted">Pinned</string>
     <string name="galgame_empty_backlog">No finalized dialogue turns yet.</string>
+    <string name="spatial_card_history">Earlier lines from this speaker</string>
+
+    <!-- T16 Galgame frame trim + bookmark persistence + tucked telemetry -->
+    <string name="galgame_bookmark_toggle">Pin or unpin this quote</string>
+    <string name="galgame_metadata">Caption metadata</string>
+    <string name="galgame_metadata_title">Caption metadata</string>
+    <string name="galgame_metadata_empty">No telemetry for the current line yet.</string>
+    <string name="telemetry_tier">Compute source</string>
+    <string name="telemetry_state">Line state</string>
+    <string name="telemetry_confidence">Confidence</string>
+    <string name="telemetry_language_pair">Language pair</string>
+    <string name="telemetry_azimuth">Speaker direction</string>
+    <string name="telemetry_anchor_source">Anchor source</string>
+    <string name="telemetry_emotion">Emotion</string>
+    <string name="telemetry_events">Sound events</string>
 
     <!-- Feishu Calm Mode & Detached Transcript Window -->
     <string name="feishu_title">Calm Live Transcript</string>
@@ -171,6 +227,74 @@
     <string name="companion_native_endpoint">Native microphone app address: %1$s</string>
     <string name="companion_use">Use phone microphone</string>
     <string name="companion_receiver_start_hint">Select Use phone microphone to start the headset receiver.</string>
+
+    <!-- T13 Pairing QR trust: LAN base, same-network hint and reachability states -->
+    <string name="companion_qr_same_wifi">The phone and the headset must be on the same Wi-Fi network.</string>
+    <string name="companion_qr_address">QR address: %1$s</string>
+    <string name="companion_qr_ready_same">Same-LAN address ready. Scan the QR with the phone camera or browser.</string>
+    <string name="companion_qr_ready_unverified">QR uses a LAN address but the same-network check is unconfirmed. If the phone cannot open it, make sure both devices are on the same Wi-Fi.</string>
+    <string name="companion_qr_https">Using your configured HTTPS address; the phone browser can access the microphone in a secure context.</string>
+    <string name="companion_qr_code_failed">The one-time QR code could not be requested. Enter the six-digit pairing code in Speech and translation as the main path.</string>
+    <string name="companion_qr_no_lan">No reachable LAN address was found. Enter the daemon address and the six-digit pairing code in Speech and translation.</string>
+    <string name="companion_enter_code">Enter 6-digit pairing code</string>
+
+    <!-- T14 Microphone persistent status capsule and coexistence details -->
+    <string name="mic_capsule_title">Microphone status</string>
+    <string name="mic_capsule_status">Occupancy</string>
+    <string name="mic_capsule_source">Input source</string>
+    <string name="mic_capsule_idle">Mic off</string>
+    <string name="mic_capsule_live">Mic live</string>
+    <string name="mic_capsule_enrolling">Voice enrollment</string>
+    <string name="mic_capsule_preempted">Mic interrupted</string>
+    <string name="mic_capsule_no_monitor">HoloVoice captures speech only for captions and never plays the microphone through the headset speakers, so your own voice is not monitored or replayed.</string>
+    <string name="mic_capsule_sound_settings">System sound settings</string>
+
+    <!-- T17 Recognition language, hotwords, event/emotion tags, script export and share -->
+    <string name="settings_recognition">Recognition language &amp; hotwords</string>
+    <string name="settings_recognition_hint">Force a language or add terminology bias for on-device ASR</string>
+    <string name="recognition_language">Recognition language</string>
+    <string name="recognition_auto">Auto detect</string>
+    <string name="language_zh">Chinese</string>
+    <string name="language_en">English</string>
+    <string name="language_ja">Japanese</string>
+    <string name="language_ko">Korean</string>
+    <string name="language_yue">Cantonese</string>
+    <string name="recognition_hotwords">Hotwords / terminology</string>
+    <string name="recognition_hotwords_hint">One term per line (or comma separated). Up to 200 terms, each up to 64 characters. These bias the on-device recognizer toward names and jargon.</string>
+    <string name="recognition_hotwords_placeholder">e.g. HoloVoice, PICO Space Pro, 杨闯</string>
+    <string name="recognition_hotwords_count">%1$d terms ready</string>
+    <string name="recognition_save">Save recognition settings</string>
+    <string name="feishu_export_script">Export Script</string>
+    <string name="export_share">Share…</string>
+    <string name="event_laughter">Laughter</string>
+    <string name="event_applause">Applause</string>
+    <string name="event_music">Music</string>
+    <string name="event_cough">Cough</string>
+    <string name="event_cry">Cry</string>
+    <string name="event_breath">Breath</string>
+    <string name="event_audio_event">Sound event</string>
+    <string name="event_other">Other sound</string>
+    <string name="emotion_happy">Happy</string>
+    <string name="emotion_sad">Sad</string>
+    <string name="emotion_angry">Angry</string>
+    <string name="emotion_disgusted">Disgusted</string>
+    <string name="emotion_fearful">Fearful</string>
+    <string name="emotion_surprised">Surprised</string>
+    <string name="emotion_neutral">Neutral</string>
+
+    <!-- T15 Caption editing and speaker management -->
+    <string name="feishu_edit">Edit</string>
+    <string name="feishu_speakers">Speakers</string>
+    <string name="caption_edit_title">Edit this caption</string>
+    <string name="caption_edit_save">Save correction</string>
+    <string name="speaker_manage_title">Manage speakers</string>
+    <string name="speaker_manage_hint">Rename, recolor, or merge tracks that clustering split for the same person.</string>
+    <string name="speaker_manage_rename">Rename</string>
+    <string name="speaker_manage_color">Color</string>
+    <string name="speaker_manage_merge_into">Merge into</string>
+    <string name="speaker_manage_merge_confirm">Tap the target again to confirm the merge.</string>
+    <string name="speaker_manage_self">You</string>
+    <string name="speaker_manage_enrolled">Voiceprint enrolled</string>
     <string name="caption_direction_left">On your left</string>
     <string name="caption_direction_right">On your right</string>
     <string name="caption_direction_front">In front of you</string>

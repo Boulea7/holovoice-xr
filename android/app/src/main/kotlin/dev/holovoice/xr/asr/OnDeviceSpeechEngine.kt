@@ -21,6 +21,7 @@ import com.k2fsa.sherpa.onnx.VadModelConfig
 import dev.holovoice.xr.diarize.SpeakerClusteringEngine
 import dev.holovoice.xr.model.RuntimeStrings
 import dev.holovoice.xr.models.OfflineModelRegistry
+import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -53,6 +54,7 @@ class OnDeviceSpeechEngine(
         val text: String,
         val lang: String,
         val emotion: String?,
+        val events: List<String> = emptyList(),
         val confidence: Float,
         val startMs: Long,
         val endMs: Long,
@@ -116,6 +118,17 @@ class OnDeviceSpeechEngine(
     @Volatile
     private var listener: Listener? = null
 
+    // T24: explicit language + hotword/term bias + non-speech event toggles.
+    @Volatile
+    private var recognitionSettings: AsrRecognitionSettings = AsrRecognitionSettings()
+
+    // Writable location for the sherpa hotwords file (supplied by the app layer, e.g. filesDir).
+    @Volatile
+    private var hotwordsFile: File? = null
+
+    @Volatile
+    private var currentPack: OfflineModelRegistry.ResolvedModelPack? = null
+
     @Volatile private var sessionGeneration = 0L
     private var acceptingCaptionAudio = true
     private var workerGeneration = 0L
@@ -149,10 +162,20 @@ class OnDeviceSpeechEngine(
 
     fun initialize(
         pack: OfflineModelRegistry.ResolvedModelPack,
+        settings: AsrRecognitionSettings = AsrRecognitionSettings(),
+        hotwordsFile: File? = null,
         onReady: (Boolean, String) -> Unit,
     ) {
+        recognitionSettings = settings
+        this.hotwordsFile = hotwordsFile
+        currentPack = pack
         worker.execute {
             releaseInternal()
+            // releaseInternal() clears the native handles but keeps the configuration above.
+            recognitionSettings = settings
+            this.hotwordsFile = hotwordsFile
+            currentPack = pack
+            writeHotwordsFileIfNeeded()
             if (!pack.status.ready) {
                 val missing = pack.status.missingFiles.joinToString(", ")
                 onReady(false, RuntimeStrings.offlineModelsMissing(pack.rootDir.absolutePath, missing))
@@ -199,50 +222,13 @@ class OnDeviceSpeechEngine(
 
                 // 2. Initialize 1st-Pass Streaming Bilingual ZH-EN + Punctuation ASR (X-ASR 480ms Zipformer)
                 if (pack.canRunStreamingAsr) {
-                    val onlineCfg = OnlineRecognizerConfig(
-                        featConfig = FeatureConfig(sampleRate = sampleRateHz, featureDim = 80),
-                        modelConfig = OnlineModelConfig(
-                            transducer = OnlineTransducerModelConfig(
-                                encoder = pack.xasrEncoderPath!!,
-                                decoder = pack.xasrDecoderPath!!,
-                                joiner = pack.xasrJoinerPath!!,
-                            ),
-                            tokens = pack.xasrTokensPath!!,
-                            numThreads = 2,
-                            debug = false,
-                            provider = "cpu",
-                        ),
-                        endpointConfig = EndpointConfig(
-                            rule1 = EndpointRule(mustContainNonSilence = false, minTrailingSilence = 2.4f, minUtteranceLength = 0f),
-                            rule2 = EndpointRule(mustContainNonSilence = true, minTrailingSilence = 0.9f, minUtteranceLength = 0f),
-                            rule3 = EndpointRule(mustContainNonSilence = false, minTrailingSilence = 0f, minUtteranceLength = 15f),
-                        ),
-                        enableEndpoint = true,
-                        decodingMethod = "greedy_search",
-                    )
-                    val rec = OnlineRecognizer(assetManager = null, config = onlineCfg)
-                    onlineRecognizer = rec
-                    onlineStream = rec.createStream()
+                    onlineRecognizer = createOnlineRecognizerLocked(pack)
+                    onlineStream = onlineRecognizer?.createStream()
                 }
 
-                // 3. Initialize 2nd-Pass Multilingual SenseVoiceSmall (zh/en/ja/ko/yue + LangID + Emotion)
+                // 3. Initialize 2nd-Pass Multilingual SenseVoiceSmall (zh/en/ja/ko/yue + LangID + Emotion + Event)
                 if (pack.canRunSenseVoice) {
-                    val offlineCfg = OfflineRecognizerConfig(
-                        featConfig = FeatureConfig(sampleRate = sampleRateHz, featureDim = 80),
-                        modelConfig = OfflineModelConfig(
-                            senseVoice = OfflineSenseVoiceModelConfig(
-                                model = pack.senseVoiceModelPath!!,
-                                language = "auto",
-                                useInverseTextNormalization = true,
-                            ),
-                            tokens = pack.senseVoiceTokensPath!!,
-                            numThreads = 2,
-                            debug = false,
-                            provider = "cpu",
-                        ),
-                        decodingMethod = "greedy_search",
-                    )
-                    offlineRecognizer = OfflineRecognizer(assetManager = null, config = offlineCfg)
+                    offlineRecognizer = createOfflineRecognizerLocked(pack)
                 }
 
                 // 4. Initialize 192-dim Bilingual 3D-Speaker CAM++ Extractor
@@ -269,6 +255,122 @@ class OnDeviceSpeechEngine(
                 onReady(false, RuntimeStrings.sherpaLoadFailed(t.message ?: t::class.java.simpleName))
             }
         }
+    }
+
+    /**
+     * Supplies the writable path used for the generated sherpa hotwords file (typically
+     * `File(context.filesDir, "holovoice_hotwords.txt")`). Call before or together with
+     * [updateRecognitionSettings]; the file is (re)written on the serialized JNI worker.
+     */
+    fun configureHotwordsFile(file: File?) {
+        hotwordsFile = file
+    }
+
+    /**
+     * Applies a new recognition language / hotword vocabulary / event toggle at runtime.
+     * The SenseVoice language and the transducer hotwords file are baked into the native config,
+     * so the affected recognizers are rebuilt on the single serialized worker thread.
+     * Safe to call before [initialize]; the settings are picked up when models load.
+     */
+    fun updateRecognitionSettings(settings: AsrRecognitionSettings) {
+        recognitionSettings = settings
+        worker.execute {
+            writeHotwordsFileIfNeeded()
+            val pack = currentPack ?: return@execute
+            if (!initialized.get()) return@execute
+            rebuildConfiguredRecognizersLocked(pack)
+        }
+    }
+
+    private fun writeHotwordsFileIfNeeded() {
+        val file = hotwordsFile ?: return
+        val content = AsrConfigPlan.formatHotwordsFileContent(recognitionSettings)
+        if (content.isEmpty()) {
+            runCatching { if (file.exists()) file.delete() }
+            return
+        }
+        runCatching {
+            file.parentFile?.mkdirs()
+            val tmp = File(file.parentFile, "${file.name}.tmp")
+            tmp.writeText(content, Charsets.UTF_8)
+            if (!tmp.renameTo(file)) {
+                tmp.copyTo(file, overwrite = true)
+                tmp.delete()
+            }
+        }
+    }
+
+    /** Rebuilds the streaming + 2nd-pass recognizers so new language/hotword config takes effect. */
+    private fun rebuildConfiguredRecognizersLocked(pack: OfflineModelRegistry.ResolvedModelPack) {
+        runCatching { onlineStream?.release() }
+        onlineStream = null
+        runCatching { onlineRecognizer?.release() }
+        onlineRecognizer = null
+        if (pack.canRunStreamingAsr) {
+            onlineRecognizer = runCatching { createOnlineRecognizerLocked(pack) }.getOrNull()
+            onlineStream = onlineRecognizer?.createStream()
+        }
+
+        runCatching { offlineRecognizer?.release() }
+        offlineRecognizer = null
+        if (pack.canRunSenseVoice) {
+            offlineRecognizer = runCatching { createOfflineRecognizerLocked(pack) }.getOrNull()
+        }
+    }
+
+    /** Builds the 1st-pass streaming X-ASR transducer config with the current hotword bias. */
+    private fun createOnlineRecognizerLocked(
+        pack: OfflineModelRegistry.ResolvedModelPack,
+    ): OnlineRecognizer {
+        val settings = recognitionSettings
+        val hotwordsPath = AsrConfigPlan.hotwordsFilePath(settings, hotwordsFile)
+        val onlineCfg = OnlineRecognizerConfig(
+            featConfig = FeatureConfig(sampleRate = sampleRateHz, featureDim = 80),
+            modelConfig = OnlineModelConfig(
+                transducer = OnlineTransducerModelConfig(
+                    encoder = pack.xasrEncoderPath!!,
+                    decoder = pack.xasrDecoderPath!!,
+                    joiner = pack.xasrJoinerPath!!,
+                ),
+                tokens = pack.xasrTokensPath!!,
+                numThreads = 2,
+                debug = false,
+                provider = "cpu",
+            ),
+            endpointConfig = EndpointConfig(
+                rule1 = EndpointRule(mustContainNonSilence = false, minTrailingSilence = 2.4f, minUtteranceLength = 0f),
+                rule2 = EndpointRule(mustContainNonSilence = true, minTrailingSilence = 0.9f, minUtteranceLength = 0f),
+                rule3 = EndpointRule(mustContainNonSilence = false, minTrailingSilence = 0f, minUtteranceLength = 15f),
+            ),
+            enableEndpoint = true,
+            decodingMethod = "greedy_search",
+            hotwordsFile = hotwordsPath ?: "",
+            hotwordsScore = AsrConfigPlan.hotwordsScore(settings),
+        )
+        return OnlineRecognizer(assetManager = null, config = onlineCfg)
+    }
+
+    /** Builds the 2nd-pass SenseVoice config with the explicit recognition language. */
+    private fun createOfflineRecognizerLocked(
+        pack: OfflineModelRegistry.ResolvedModelPack,
+    ): OfflineRecognizer {
+        val languageTag = AsrConfigPlan.senseVoiceLanguageTag(recognitionSettings)
+        val offlineCfg = OfflineRecognizerConfig(
+            featConfig = FeatureConfig(sampleRate = sampleRateHz, featureDim = 80),
+            modelConfig = OfflineModelConfig(
+                senseVoice = OfflineSenseVoiceModelConfig(
+                    model = pack.senseVoiceModelPath!!,
+                    language = languageTag,
+                    useInverseTextNormalization = true,
+                ),
+                tokens = pack.senseVoiceTokensPath!!,
+                numThreads = 2,
+                debug = false,
+                provider = "cpu",
+            ),
+            decodingMethod = "greedy_search",
+        )
+        return OfflineRecognizer(assetManager = null, config = offlineCfg)
     }
 
     /**
@@ -633,11 +735,14 @@ class OnDeviceSpeechEngine(
 
         if (durationMs < 220L) return
 
-        // 2nd-Pass SenseVoiceSmall multilingual decode + LangID + Emotion
+        // 2nd-Pass SenseVoiceSmall multilingual decode + LangID + Emotion + non-speech events
         var finalText = streamingDraft
         var detectedLang = detectPrimaryLangFromText(streamingDraft)
         var emotion: String? = null
+        val events = LinkedHashSet<String>()
         var confidence = 0.92f
+        val settings = recognitionSettings
+        val forcedLang = settings.language
 
         val offlineRec = offlineRecognizer
         if (offlineRec != null) {
@@ -646,18 +751,26 @@ class OnDeviceSpeechEngine(
                 offStream.acceptWaveform(segmentSamples, sampleRateHz)
                 offlineRec.decode(offStream)
                 val res = offlineRec.getResult(offStream)
+                val embedded = SenseVoiceTags.extractFromText(res.text)
                 val svText = cleanAsrText(res.text)
                 val svLang = normalizeSenseVoiceTag(res.lang)
-                val svEmotion = normalizeSenseVoiceTag(res.emotion)
-                if (svLang.isNotEmpty()) detectedLang = svLang
-                if (svEmotion.isNotEmpty() && !svEmotion.equals("neutral", ignoreCase = true)) {
-                    emotion = svEmotion.lowercase()
+                // Structured emotion/event tags are authoritative; embedded tags are the fallback.
+                emotion = SenseVoiceTags.normalizeEmotion(res.emotion) ?: embedded.emotion
+                SenseVoiceTags.normalizeEvent(res.event)?.let { events.add(it) }
+                embedded.events.forEach { events.add(it) }
+                // An explicit user language wins over model LangID and script heuristics.
+                detectedLang = when {
+                    forcedLang != AsrLanguage.AUTO -> forcedLang.wireId
+                    svLang.isNotEmpty() -> svLang
+                    else -> detectedLang
                 }
                 if (svText.isNotEmpty()) {
-                    // Prefer SenseVoice for non-ZH/EN languages (ja/ko/yue) or when streaming text is empty/shorter
+                    // Prefer SenseVoice for non-ZH/EN languages (ja/ko/yue) or when streaming text is empty/shorter.
+                    val preferSenseVoiceLanguage = svLang in setOf("ja", "ko", "yue") ||
+                        forcedLang in setOf(AsrLanguage.JA, AsrLanguage.KO, AsrLanguage.YUE)
                     finalText = when {
                         streamingDraft.isBlank() -> svText
-                        svLang in setOf("ja", "ko", "yue") -> svText
+                        preferSenseVoiceLanguage -> svText
                         svText.length >= streamingDraft.length -> svText
                         else -> streamingDraft
                     }
@@ -668,6 +781,8 @@ class OnDeviceSpeechEngine(
             } finally {
                 runCatching { offStream.release() }
             }
+        } else if (forcedLang != AsrLanguage.AUTO) {
+            detectedLang = forcedLang.wireId
         }
 
         if (finalText.isBlank()) return
@@ -681,6 +796,7 @@ class OnDeviceSpeechEngine(
                 text = finalText,
                 lang = detectedLang.ifBlank { detectPrimaryLangFromText(finalText) },
                 emotion = emotion,
+                events = if (settings.emitNonSpeechEvents) events.toList() else emptyList(),
                 confidence = confidence,
                 startMs = startMs,
                 endMs = endMs,
